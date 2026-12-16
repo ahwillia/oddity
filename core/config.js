@@ -28,6 +28,12 @@ window.CORE_CONFIG = {
   catch_rate: 0.05,         // share of main trials that are very easy, to check attention; not used by placement
   catch_distance: 1.2,
 
+  // ---- safeguards ----
+  // A stimulus set may list the fingerprint its images should have in each condition (see the README). If the
+  // images made in this browser differ: "block" (the session cannot start) or "warn".
+  fingerprint_mismatch: "block",
+  confirm_close: true,      // ask before the tab is closed during a session or before the data are downloaded
+
   // ---- timing (ms) ----
   fixation_ms: 500,
   // The images are shown for view_ms, then the stimuli go blank (fixation stays) and the answer can still be

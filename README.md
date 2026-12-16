@@ -17,9 +17,9 @@ In a new repository, create two files. `index.html`:
 <!doctype html>
 <meta charset="utf-8">
 <title>My experiment</title>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.1.0/core/config.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.1.0/core/placement.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.1.0/core/task.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.1.1/core/config.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.1.1/core/placement.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.1.1/core/task.js"></script>
 <script src="stimulus.js"></script>
 <script>Task.start(window.STIMULUS);</script>
 ```
@@ -30,7 +30,7 @@ colour discs in a plane of CIELAB, about 40 lines; an example, **not** a calibra
 Open `index.html` in Chrome: no server or installation is needed, only an internet connection to fetch the core.
 Hosting the repository with GitHub Pages gives a link to send to observers.
 
-`@v0.1.0` pins the core: the experiment keeps running the same code until you change that number, and every data
+`@v0.1.1` pins the core: the experiment keeps running the same code until you change that number, and every data
 file records the core version it was collected with. To work without a connection, download the three files and
 load them from your own folder instead.
 
@@ -53,15 +53,14 @@ The stimulus space is always the box [-1, 1]², and the set decides what the two
 | `config` | | overrides of [`core/config.js`](core/config.js) (timing, layout, gamma, placement settings) |
 | `scripts`, `init()` | | further files to load first (e.g. image data), then a function to call once |
 | `info(opt)` | | anything to save in the session header |
+| `fingerprints` | | `{ condition: fingerprint }`: what the images should be in each condition (see [Checks](#checks)) |
 
 The core applies the circular aperture, blends into the background, and converts linear light to pixel values
 (`gamma: 2.2`, `"srgb"`, or `1` for a linearized display). A set that needs a calibrated display should do its
 own conversion to linear display RGB in `image`.
 
-**Checking a set.** Add `?check=1` to the page address: the start screen then reports whether the set meets the
-interface, after making images at the corners and centre of the box for every combination of options (sizes,
-values within 0 … 1, and that everything to be saved is plain data). `Task.check(STIMULUS)` returns the same
-report to a script.
+`image()` must be repeatable: called twice with the same arguments it must give the same image. Any randomness
+belongs in `trial()`, whose result is saved, so that every trial can be reproduced from the data file.
 
 ## Presetting a session in the address
 
@@ -78,6 +77,58 @@ Enter a subject ID, choose the condition, and press Start. Answer with the arrow
 → bottom right) or by clicking. The images are shown for 1 second. At the end, download the JSONL file: nothing
 is uploaded anywhere.
 
+## Checks
+
+The core checks the stimuli, the display and the data as it goes. Nothing pops up during trials. Problems are
+listed on the start screen, where they can still be fixed, written to the data file, and mentioned on the break
+and end screens.
+
+**The stimulus fingerprint.** At startup the core makes the images of six fixed points of the box and hashes
+them (in linear light, so display settings don't matter). The fingerprint is shown on the start screen and
+saved in every session header. If the set lists the fingerprint it expects for a condition in `fingerprints`,
+and this browser makes different images, **the session cannot start**: a stimulus file is damaged or out of
+date, or the stimuli were changed without updating the fingerprint. (`fingerprint_mismatch: "warn"` in the
+config only warns.) Pool sessions only if their fingerprints agree.
+
+**On the start screen** (warnings; they don't block):
+
+| code | meaning |
+|---|---|
+| `not_repeatable` | `image()` gave two different images for the same arguments |
+| `slow_images` | making a trial's three images takes longer than the gap between trials |
+| `does_not_fit` | the window is too small for the three images |
+| `zoomed` | the page is pinch-zoomed |
+| `no_storage` | the browser will not keep a backup copy of the session |
+
+**Once per session**, saved in the header as `display`:
+
+- `pixel_exact`: every image sits on whole device pixels at its true size. Positions are rounded to device
+  pixels, so this should hold at any window size, zoom or display scaling.
+- `readback`: the canvas holds exactly the pixel values that were computed. It fails if a privacy setting or an
+  extension alters canvas data.
+- `frame_ms`: the time between display frames (16.7 ms at 60 Hz), or null if the browser doesn't report frames.
+
+**On every trial**, saved in the trial's `flags` (an empty list for a clean trial):
+
+| flag | meaning |
+|---|---|
+| `blur`, `hidden` | the window lost focus, or the tab was hidden, during the trial |
+| `resized`, `does_not_fit` | the window was resized, or is too small for the images |
+| `long_display` | the images stayed up more than 1.5 frames longer than `view_ms` |
+| `slow_images` | this trial's images took longer to make than the gap between trials |
+
+Window events are also saved as `event` lines, and other problems (for example the backup failing part-way) as
+`warning` lines. The last line of the file, `session_end`, counts the flagged trials and lists the warnings.
+
+**Not losing data.** The session is copied to the browser's storage after every trial, and the file records
+whether that worked (`storage_ok`). Closing the tab during a session, or before the data are downloaded, asks
+for confirmation.
+
+**Checking a new stimulus set.** Add `?check=1` to the page address. For every combination of options the core
+makes images at the corners and centre of the box and reports wrong sizes, values outside 0 … 1, images that
+aren't repeatable, slow images, and anything to be saved that isn't plain data. It also lists the fingerprints,
+ready to paste into the set. `Task.check(STIMULUS)` returns the same report to a script.
+
 ## Trial placement
 
 [`core/placement.js`](core/placement.js), the same for every experiment. 50 reference points are active at once
@@ -92,18 +143,19 @@ The starting distance `interleaved.alpha` depends on the stimuli: set it in the 
 
 ## Data
 
-One JSONL file per session: a header line, one line per trial, and a placement summary.
+One JSONL file per session: a header line, one line per trial, any `event` and `warning` lines, a placement
+summary and a `session_end` line.
 
 - **Header (`type: "session"`):** subject, session, `stimulus` (name, version, axes, size, info), `options`,
-  `condition`, the full `config`, the background, the core version, the placement seed and start, and browser
-  and screen details.
+  `condition`, the full `config`, the background, the core version, the placement seed and start, `checks`
+  (the fingerprint and the start-screen warnings), `display`, and browser and screen details.
 - **Trial (`type: "trial"`):** `ref_xy`, `probe_xy`, `odd_position`, `response`, `correct`, `rt_ms` (from image
   onset), `shown_ms`, `response_input`, `practice`, `is_catch`, `placement`, `distance`, `truncated`, the
-  reference's placement history (`ref_id`, `ref_trial`, `ref_start`, `ref_status_after`), and the set's own
-  records: `stimulus_ref`, `stimulus_probe`, `context` and `images`.
+  reference's placement history (`ref_id`, `ref_trial`, `ref_start`, `ref_status_after`), `flags`, and the
+  set's own records: `stimulus_ref`, `stimulus_probe`, `context` and `images`.
 
 For a model fit, the inputs are `ref_xy`, `probe_xy` and `correct` of the non-practice trials of one condition.
-Pool sessions only when the header's stimulus name, version and `condition` all agree. Analysis and model
+Pool sessions only when the header's stimulus name, version, `condition` and fingerprint all agree. Analysis and model
 fitting are not part of this repository.
 
 ## Developing the core
@@ -125,7 +177,7 @@ it by changing the version in their three script links.
 
 | path | what |
 |---|---|
-| `core/task.js` | the task: screens, trial loop, display, responses, data files, `Task.check` |
+| `core/task.js` | the task: screens, trial loop, display, responses, data files, checks |
 | `core/placement.js` | trial placement |
 | `core/config.js` | default settings, with comments |
 | `example/` | a complete miniature experiment: the page and a stimulus set to copy |

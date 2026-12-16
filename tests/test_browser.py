@@ -3,6 +3,8 @@ file is checked against what the observer did. Skipped when Chrome is not instal
 
 The scripted observer cycles through four kinds of answer: the correct image by arrow key before the images
 vanish, the correct image by click after they vanish, always the up arrow, and always a click on image 3.
+The page address can ask it to disturb the session: &robot=blur (the window loses focus during the third trial),
+&robot=nostorage (the browser refuses to store anything).
 """
 from __future__ import annotations
 
@@ -25,7 +27,9 @@ CHROME = next((p for p in ["/Applications/Google Chrome.app/Contents/MacOS/Googl
 pytestmark = pytest.mark.skipif(CHROME is None, reason="Chrome is not installed")
 
 DRIVER = """
-<script>window.CORE_CONFIG.n_practice = 2; window.CORE_CONFIG.break_every = 5;</script>
+<script>window.CORE_CONFIG.n_practice = 2; window.CORE_CONFIG.break_every = 5;
+const ROBOT = new URLSearchParams(location.search).get("robot");
+if (ROBOT === "nostorage") Storage.prototype.setItem = () => { throw new Error("storage is full"); };</script>
 <script>
 window.onerror = m => { const p = document.createElement("pre"); p.id = "ERR"; p.textContent = m; document.body.appendChild(p); };
 window.addEventListener("unhandledrejection", e => window.onerror(String(e.reason && e.reason.message || e.reason)));
@@ -40,20 +44,25 @@ const tick = setInterval(() => {
     if (!go.disabled) { started = true; document.getElementById("subject").value = "robot"; go.click(); }
     return;
   }
-  const finished = Task.records.some(r => r.type === "placement_summary");
+  const finished = Task.records.some(r => r.type === "session_end");
   if (on("pause") && !finished) { document.getElementById("resume").click(); return; }
   if (on("pause") && finished) {
     clearInterval(tick);
     const pre = document.createElement("pre"); pre.id = "RESULT";
     pre.textContent = JSON.stringify({ did: DID, records: Task.records, stored: Object.keys(localStorage),
                                        background: getComputedStyle(document.body).backgroundColor,
+                                       end_text: document.getElementById("pause-text").textContent,
                                        radius: [...document.querySelectorAll("#stim canvas")].map(c => c.style.borderRadius) });
     document.body.appendChild(pre);
     return;
   }
   const stim = document.getElementById("stim");
   if (on("trial") && stim.style.visibility === "visible" && Task.current) {
-    if (shown === null) { shown = performance.now(); return; }
+    if (shown === null) {
+      shown = performance.now();
+      if (ROBOT === "blur" && DID.length === 2) window.dispatchEvent(new Event("blur"));
+      return;
+    }
     const kind = DID.length % 4, late = kind === 1 || kind === 3, waited = performance.now() - shown;
     if (waited < (late ? 1300 : 200)) return;
     const pos = kind < 2 ? Task.current.odd : kind === 2 ? 1 : 3, click = kind === 1 || kind === 3;
@@ -91,6 +100,7 @@ window.STIMULUS = {
     return { lum: new Float64Array(this.size * this.size).fill((xy[0] + 1) / 2), log: { k, seed: context.seed, x: xy[0] } };
   },
   info: () => ({ table: window.PROBE_TABLE }),
+  fingerprints: { "tilt=flat": "0123456789abcdef" },
 };
 """,
 }
@@ -127,7 +137,7 @@ def site(tmp_path_factory):
 def dom(site, query, page="example/_robot.html"):
     url, tmp = site
     out = subprocess.run([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={tmp.mktemp('chrome')}",
-                          "--virtual-time-budget=3000000", "--dump-dom", f"{url}/{page}{query}"],
+                          "--window-size=1200,900", "--virtual-time-budget=3000000", "--dump-dom", f"{url}/{page}{query}"],
                          capture_output=True, text=True, timeout=600).stdout
     err = re.search(r'<pre id="ERR">(.*?)</pre>', out, re.S)
     assert not err, html.unescape(err.group(1))
@@ -143,7 +153,12 @@ def session(site, query, folder="example"):
 def check(out, n_trials, n_practice=2):
     R, did = out["records"], out["did"]
     head, trials = R[0], [r for r in R if r["type"] == "trial"]
-    assert head["type"] == "session" and R[-1]["type"] == "placement_summary"
+    assert head["type"] == "session" and [r["type"] for r in R[-2:]] == ["placement_summary", "session_end"]
+    assert R[-1]["n_trials"] == len(trials) and R[-1]["n_flagged"] == sum(bool(t["flags"]) for t in trials)
+    # the display showed what was computed: whole device pixels, and the canvas holds the computed values
+    assert head["display"]["pixel_exact"] is True and head["display"]["readback"] is True
+    assert head["display"]["frame_ms"] is None or 2 < head["display"]["frame_ms"] < 50
+    assert len(head["checks"]["fingerprint"]) == 16 and head["checks"]["repeatable"] and head["checks"]["fits"] is True
     assert [t["practice"] for t in trials] == [True] * n_practice + [False] * n_trials
     assert [t["trial"] for t in trials] == list(range(1, n_practice + 1)) + list(range(1, n_trials + 1))
     assert len(did) == len(trials)
@@ -173,6 +188,10 @@ def test_front_page_forwards_to_the_example(site):
 def test_colour_session(site):
     out = session(site, "?trials=14&lightness=60&session=3")
     head, trials = check(out, 14)
+    # the fingerprint is the one the example declares (computed in Python's V8), and nothing was flagged
+    assert head["checks"]["fingerprint"] == head["checks"]["fingerprint_expected"] == "a6c1ea8fd878138f"
+    assert head["checks"]["storage"] is True and all(t["flags"] == [] for t in trials)
+    assert out["records"][-1]["storage_ok"] is True and "storage_failed" not in out["records"][-1]["warnings"]
     assert head["stimulus"]["name"] == "color-patches" and head["options"] == dict(lightness=60)
     assert head["condition"] == "L*=60 | radius=20" and head["session"] == "3" and head["config"]["n_trials"] == 14
     assert head["stimulus"]["axes"] == ["a*", "b*"] and head["config"]["gamma"] == "srgb"
@@ -209,3 +228,38 @@ def test_an_unknown_option_value_is_reported(site):
 def test_check_in_the_page(site):
     page = dom(site, "?check=1", page="example/index.html")
     assert "Interface check (3 option combinations): passed." in page
+    assert "Fingerprints, to paste into the stimulus set" in page and "a6c1ea8fd878138f" in page
+
+
+def test_losing_focus_flags_the_trial(site):
+    out = session(site, "?trials=4&robot=blur")
+    head, trials = check(out, 4)
+    assert ["blur" in t["flags"] for t in trials] == [False, False, True, False, False, False]
+    events = [r for r in out["records"] if r["type"] == "event" and r["event"] == "blur"]
+    assert len(events) == 1 and events[0]["trial"] == 1                  # the third trial is main trial 1 (2 practice)
+    assert out["records"][-1]["flags"].get("blur") == 1 and "1 trial was flagged" in out["end_text"]
+
+
+def test_storage_failure_is_recorded_and_reported(site):
+    out = session(site, "?trials=3&robot=nostorage")
+    R = out["records"]
+    assert R[0]["checks"]["storage"] is False and "no_storage" in [w["code"] for w in R[0]["checks"]["warnings"]]
+    assert R[-1]["type"] == "session_end" and R[-1]["storage_ok"] is False
+    assert sum(r["type"] == "trial" for r in R) == 5 and out["stored"] == []       # the session still ran; nothing was stored
+
+
+def test_wrong_fingerprint_blocks_the_start(site):
+    # the probe experiment declares a fingerprint for tilt=flat only, and a wrong one
+    page = dom(site, "?tilt=flat", page="probe-tmp/index.html")
+    assert re.search(r'<button id="go" disabled="">Start</button>', page)
+    assert "Cannot start: The stimuli are not the ones this experiment was set up with" in page and "expected 0123456789abcdef" in page
+    page = dom(site, "?tilt=steep", page="probe-tmp/index.html")                    # no fingerprint given: not checked
+    assert '<button id="go">Start</button>' in page and "Cannot start" not in page
+
+
+def test_start_screen_warns_when_the_images_do_not_fit(site):
+    url, tmp = site
+    out = subprocess.run([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={tmp.mktemp('chrome')}", "--window-size=500,400",
+                          "--virtual-time-budget=20000", "--dump-dom", f"{url}/example/index.html"],
+                         capture_output=True, text=True, timeout=120).stdout
+    assert "Warning: The images need" in out and '<button id="go">Start</button>' in out      # a warning does not block

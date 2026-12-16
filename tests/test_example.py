@@ -17,8 +17,12 @@ def check(src):
 
 
 def test_check_passes_a_correct_set_and_the_example():
-    assert check(GOOD) == dict(ok=True, problems=[], combinations=2)
-    assert js(context("example"), "Task.check(window.STIMULUS)") == dict(ok=True, problems=[], combinations=3)
+    out = check(GOOD)
+    assert out["ok"] and out["problems"] == [] and out["combinations"] == 2 and set(out["fingerprints"]) == {"m=a", "m=b"}
+    out = js(context("example"), "Task.check(window.STIMULUS)")
+    assert out["ok"] and out["problems"] == [] and out["combinations"] == 3
+    # the example's declared fingerprints are the ones its images have
+    assert out["fingerprints"] == js(context("example"), "window.STIMULUS.fingerprints")
 
 
 @pytest.mark.parametrize("change,problem", [
@@ -30,6 +34,9 @@ def test_check_passes_a_correct_set_and_the_example():
     (('name: "t", version: "1", size: 4,', 'name: "t", version: "1", size: 4, condition: () => "same",'), "give the same condition"),
     (('size: 4,', 'size: 4, background: () => 1.5,'), "background"),
     (('version: "1"', 'version: 1'), "name and version must be strings"),
+    (("fill((xy[0] + 1) / 2)", "fill(Math.random())"), "different image when called twice"),         # hidden randomness
+    (('size: 4,', 'size: 4, fingerprints: { "m=a": "0000000000000000" },'), "but the set gives 0000000000000000"),
+    (('size: 4,', 'size: 4, config: { blank_ms: -1 },'), "longer than the -1 ms gap"),             # images slower than the gap
 ])
 def test_check_reports_a_broken_set(change, problem):
     assert change[0] in GOOD
@@ -41,6 +48,34 @@ def test_check_of_a_set_without_an_image_function():
     c = context()
     out = js(c, 'Task.check({ name: "x", version: "1", size: 4 })')
     assert out == dict(ok=False, problems=['the stimulus set does not define "image"'], combinations=0)
+
+
+# ---------- the fingerprint ----------
+def fp(src, over=None):
+    return js(context(stimulus_js=src, over=over), "Task.fingerprint()")
+
+
+def test_fingerprint_follows_the_images_and_nothing_else():
+    base = fp(GOOD)
+    assert len(base["fingerprint"]) == 16 and base["repeatable"] and base["image_ms"] >= 0
+    assert fp(GOOD)["fingerprint"] == base["fingerprint"]                                       # the same every time
+    # display settings do not change it
+    assert fp(GOOD, dict(config=dict(gamma="srgb", background=0.7, aperture="square", display_scale=3)))["fingerprint"] == base["fingerprint"]
+    # anything that changes an image does: a different function, one changed pixel, a different size
+    assert fp(GOOD.replace("(xy[0] + 1) / 2", "(xy[1] + 1) / 2"))["fingerprint"] != base["fingerprint"]
+    one_pixel = GOOD.replace("({ lum: new Float64Array(16).fill((xy[0] + 1) / 2), log: { k } })",
+                             "{ const a = new Float64Array(16).fill((xy[0] + 1) / 2); if (xy[0] === 0.5) a[7] += 1e-3; return { lum: a }; }")
+    assert "a[7]" in one_pixel and fp(one_pixel)["fingerprint"] != base["fingerprint"]
+    assert fp(GOOD.replace("size: 4", "size: 5").replace("Float64Array(16)", "Float64Array(25)"))["fingerprint"] != base["fingerprint"]
+    # an image that uses the trial's context: the context comes from a fixed random stream, so it is still stable
+    ctx = GOOD.replace("fill((xy[0] + 1) / 2)", "fill(ctx.seed / 9)")
+    assert fp(ctx)["fingerprint"] == fp(ctx)["fingerprint"] != base["fingerprint"] and fp(ctx)["repeatable"]
+    assert not fp(GOOD.replace("fill((xy[0] + 1) / 2)", "fill(Math.random())"))["repeatable"]
+
+
+def test_colour_example_fingerprint_depends_on_the_condition():
+    f = {L: js(context("example", over=dict(options=dict(lightness=L))), "Task.fingerprint().fingerprint") for L in (50, 60, 70)}
+    assert len(set(f.values())) == 3
 
 
 # ---------- the colour example ----------

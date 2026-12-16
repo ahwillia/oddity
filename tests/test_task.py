@@ -104,7 +104,9 @@ def test_trial_record_scores_the_answer():
         assert rec["correct"] == (resp == r["odd"]) and rec["odd_position"] == r["odd"] and rec["response"] == resp
         assert rec["stimulus_ref"]["sum"] == pytest.approx(sum(rec["ref_xy"]))
         assert rec["images"] == [dict(k=0), dict(k=1), dict(k=2)] and rec["context"]["mode"] == "a"
-        assert rec["condition"] == "mode=a | level=2" and rec["trial"] == 5
+        assert rec["condition"] == "mode=a | level=2" and rec["trial"] == 5 and rec["flags"] == []
+    rec = js(c, "Task.trialRecord(Task.planTrial(false), 1, 's', '1', { response: 1 }, null, ['blur'])")
+    assert rec["flags"] == ["blur"]
 
 
 @pytest.mark.parametrize("layout,keys", [

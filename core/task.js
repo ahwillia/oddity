@@ -33,10 +33,12 @@
 //                       `context` and saved with the trial, so it must be plain data. rng = { rand, randint }.
 //   describe(xy, opt)   plain data about a point (e.g. its physical parameters), saved for reference and probe
 //   info(opt)           plain data about the stimulus set, saved in the session header
+//   fingerprints        { condition name: fingerprint }: if the images made in this browser do not have the
+//                       fingerprint given for the current condition, the session cannot start (see "checks")
 "use strict";
 
 const Task = (() => {
-  const VERSION = "0.1.0";
+  const VERSION = "0.1.1";
   const hasDOM = typeof document !== "undefined" && typeof document.getElementById === "function";
   const $ = id => document.getElementById(id);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -159,12 +161,17 @@ const Task = (() => {
     return Array.isArray(b) ? b : [b, b, b];
   }
   // The RGBA bytes of an image { lum | rgb | uniform }, faded into the background (in linear light) by the aperture.
-  function pixels(im) {
-    const out = new Uint8ClampedArray(4 * N * N), bg = background();
-    const kinds = ["lum", "rgb", "uniform"].filter(k => im[k] != null);
+  // The kind of an image ("lum", "rgb" or "uniform"), after checking that it has the right number of values.
+  function kindOf(im) {
+    const kinds = ["lum", "rgb", "uniform"].filter(k => im && im[k] != null);
     if (kinds.length !== 1) throw new Error("an image needs exactly one of lum, rgb or uniform");
     const want = { lum: N * N, rgb: 3 * N * N, uniform: 3 }[kinds[0]];
     if (im[kinds[0]].length !== want) throw new Error(`image.${kinds[0]} has ${im[kinds[0]].length} values, not ${want}`);
+    return kinds[0];
+  }
+  function pixels(im) {
+    const out = new Uint8ClampedArray(4 * N * N), bg = background();
+    kindOf(im);
     for (let i = 0; i < N * N; i++) {
       const w = AP ? AP[i] : 1;
       for (let c = 0; c < 3; c++) {
@@ -186,16 +193,24 @@ const Task = (() => {
     const s = AP ? a + gap : (a + gap) * 2 / Math.sqrt(3), R = s / Math.sqrt(3);
     return { a, centres: [[0, -R], [-s / 2, R / 2], [s / 2, R / 2]], w: s + a, up: R + a / 2, down: R / 2 + a / 2 };
   }
-  function makeCanvases() {
-    const stim = $("stim"), arena = $("arena"), lay = layout(), side = N * C.display_scale;
+  // Positions are rounded to whole device pixels, so that every image pixel covers exactly display_scale x
+  // display_scale device pixels whatever the window size or zoom.
+  function placeArena() {
+    const arena = $("arena"), lay = layout(), dpr = window.devicePixelRatio || 1, snap = v => Math.round(v * dpr) / dpr;
     arena.style.width = `${lay.w}px`; arena.style.height = `${lay.up + lay.down}px`;
-    arena.style.left = `calc(50% - ${lay.w / 2}px)`; arena.style.top = `calc(50% - ${lay.up}px)`;
+    arena.style.left = `${snap(window.innerWidth / 2 - lay.w / 2)}px`; arena.style.top = `${snap(window.innerHeight / 2 - lay.up)}px`;
+    [...$("stim").children].forEach((cv, k) => {
+      const [cx, cy] = lay.centres[k];
+      cv.style.width = cv.style.height = `${lay.a}px`;
+      cv.style.left = `${snap(lay.w / 2 + cx - lay.a / 2)}px`; cv.style.top = `${snap(lay.up + cy - lay.a / 2)}px`;
+    });
+  }
+  function makeCanvases() {
+    const stim = $("stim"), lay = layout(), side = N * C.display_scale;
     stim.innerHTML = "";
-    return lay.centres.map(([cx, cy], k) => {
+    const canvases = lay.centres.map((centre, k) => {
       const cv = document.createElement("canvas");
       cv.width = side; cv.height = side;
-      cv.style.width = cv.style.height = `${lay.a}px`;
-      cv.style.left = `${lay.w / 2 + cx - lay.a / 2}px`; cv.style.top = `${lay.up + cy - lay.a / 2}px`;
       // Clip the canvas to the disc: the corners of its square would otherwise cover the edge of a neighbouring
       // disc (and take clicks meant for the background).
       if (AP) cv.style.borderRadius = "50%";
@@ -203,6 +218,8 @@ const Task = (() => {
       stim.appendChild(cv);
       return cv;
     });
+    placeArena();
+    return canvases;
   }
   let scratch = null;
   function draw(cv, im) {
@@ -217,9 +234,24 @@ const Task = (() => {
 
   // ---------- data ----------
   const records = [];
-  let storageKey = null;
+  let storageKey = null, storageOK = true, running = false, finished = false, downloaded = false, trialNow = null;
+  // Keeps a copy of the session in the browser after every trial, in case the tab is closed before the download.
   function save() {
-    try { localStorage.setItem(storageKey, records.map(r => JSON.stringify(r)).join("\n")); } catch (e) { /* storage unavailable */ }
+    try { localStorage.setItem(storageKey, records.map(r => JSON.stringify(r)).join("\n")); return true; }
+    catch (e) {
+      storageOK = false;
+      warn("storage_failed", "The browser could not keep a backup copy of this session (storage is full or blocked). "
+                           + "The data exist only in this tab until they are downloaded.");
+      return false;
+    }
+  }
+  // A problem during a session: one "warning" line in the data file per kind of problem. Nothing is shown during
+  // trials; the break and end screens mention it.
+  const warned = new Set();
+  function warn(code, message) {
+    if (warned.has(code)) return;
+    warned.add(code);
+    records.push({ type: "warning", code, message, trial: trialNow, timestamp: new Date().toISOString() });
   }
   // Trials as a table: arrays become columns name_1, name_2, ...; nested objects name.key.
   function toCSV(rows) {
@@ -243,7 +275,10 @@ const Task = (() => {
     a.download = name; document.body.appendChild(a); a.click(); a.remove();
   }
   function base() { const h = records[0]; return `${S.name}_${h.subject}_s${h.session}`; }
-  function downloadJSONL() { download(`${base()}.jsonl`, records.map(r => JSON.stringify(r)).join("\n") + "\n", "application/x-ndjson"); }
+  function downloadJSONL() {
+    download(`${base()}.jsonl`, records.map(r => JSON.stringify(r)).join("\n") + "\n", "application/x-ndjson");
+    if (finished) downloaded = true;
+  }
   function downloadCSV() { download(`${base()}.csv`, toCSV(records.filter(r => r.type === "trial")), "text/csv"); }
 
   // ---------- response ----------
@@ -281,7 +316,7 @@ const Task = (() => {
   }
 
   // The record of a finished trial (everything except the display itself).
-  function trialRecord(tr, t, subject, session, answer, ilAfter) {
+  function trialRecord(tr, t, subject, session, answer, ilAfter, flags = []) {
     return {
       type: "trial", subject, session, trial: t, practice: tr.practice, timestamp: new Date().toISOString(),
       condition: condition(), ref_xy: tr.ref, probe_xy: tr.probe, direction_angle: tr.angle,
@@ -293,14 +328,14 @@ const Task = (() => {
       stimulus_ref: S.describe ? S.describe(tr.ref, OPT) : null,
       stimulus_probe: S.describe ? S.describe(tr.probe, OPT) : null,
       context: tr.context, images: tr.images.map(im => (im.log === undefined ? null : im.log)),
-      synth_ms: tr.synth_ms,
+      synth_ms: tr.synth_ms, flags,
     };
   }
   function headerRecord(subject, session) {
     return {
       type: "session", subject, session, started: new Date().toISOString(), core_version: VERSION,
       stimulus: { name: S.name, version: S.version, axes: axes(), size: N, info: S.info ? S.info(OPT) : null },
-      options: OPT, condition: condition(), config: C, background: background(),
+      options: OPT, condition: condition(), config: C, background: background(), checks: startChecks(),
       user_agent: navigator.userAgent, device_pixel_ratio: window.devicePixelRatio || 1,
       screen: [screen.width, screen.height], window: [window.innerWidth, window.innerHeight],
     };
@@ -309,21 +344,50 @@ const Task = (() => {
   // ---------- main loop ----------
   async function run(subject, session) {
     storageKey = `oddity:${S.name}:${subject}:${session}:${Date.now()}`;
-    records.length = 0;
+    records.length = 0; warned.clear(); storageOK = true; finished = false; downloaded = false; trialNow = null;
     records.push(headerRecord(subject, session));
+    for (const w of records[0].checks.warnings) warned.add(w.code);     // already in the header: not repeated below
     records[0].placement = startPlacement(subject);
+    running = true;
     save();
     const canvases = makeCanvases(), bg = background().map(encode);
     document.body.style.background = `rgb(${bg.join(",")})`;
+    // What happens to the window during a trial is noted in that trial's flags, and logged as "event" lines.
+    const happened = new Set(); let nEvents = 0;
+    const note = (flag, detail) => {
+      if (!happened.has(flag) && nEvents++ < 500)
+        records.push(Object.assign({ type: "event", event: flag, trial: trialNow, timestamp: new Date().toISOString() }, detail));
+      happened.add(flag);
+    };
+    const onBlur = () => note("blur"), onHide = () => { if (document.hidden) note("hidden"); };
+    const onResize = () => {
+      placeArena();
+      note("resized", { window: [window.innerWidth, window.innerHeight], device_pixel_ratio: window.devicePixelRatio || 1 });
+      if (!fits().ok) note("does_not_fit");
+    };
+    window.addEventListener("blur", onBlur); document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("resize", onResize);
+    const frame_ms = await measureFrames();
+    records[0].display = { frame_ms };
+    if (frame_ms == null) warn("no_frame_timing", "The browser did not report display frames, so display times are only approximate.");
     const nPrac = C.n_practice || 0, nTot = nPrac + C.n_trials;
     let next = planTrial(nPrac > 0);
     for (let i = 1; i <= nTot; i++) {
       const tr = next, t = tr.practice ? i : i - nPrac;
-      current = tr;
+      current = tr; trialNow = tr.practice ? `practice ${t}` : t;
       if (i === nPrac + 1 && nPrac > 0) await pause("Practice done", "The main experiment starts now. Many trials will be hard: just give your best guess.", true);
       show("trial"); $("stim").style.visibility = "hidden"; $("stim").style.opacity = "1";
       $("progress").textContent = tr.practice ? `practice ${t} / ${nPrac}` : `${t} / ${C.n_trials}`;
+      happened.clear();
+      if (!fits().ok) happened.add("does_not_fit");
       tr.images.forEach((im, k) => draw(canvases[k], im));
+      if (i === 1) {                                 // once per session: is the display showing what was computed?
+        Object.assign(records[0].display, displayCheck(canvases, tr.images[0]));
+        const d = records[0].display;
+        if (!d.pixel_exact) warn("not_pixel_exact", "The images are not drawn on whole device pixels, so the browser is resampling them.");
+        if (d.readback === false) warn("readback_mismatch", `The canvas does not hold the pixel values that were computed `
+          + `(${(100 * d.readback_mismatch).toFixed(2)}% differ). A privacy setting or extension may be altering canvas data.`);
+      }
       await sleep(C.fixation_ms);
       $("stim").style.visibility = "visible";
       const onset = await nextFrame();              // the frame on which the images appear
@@ -346,7 +410,10 @@ const Task = (() => {
       if (tr.il) try {
         localStorage.setItem(stateKey(subject), JSON.stringify({ next_index: IL.nextIndex, retired: IL.retired }));
       } catch (e) { /* no storage */ }
-      records.push(trialRecord(tr, t, subject, session, answer, ilAfter));
+      const flags = [...happened];
+      if (answer.shown_ms != null && answer.shown_ms > C.view_ms + 1.5 * (frame_ms || 17)) flags.push("long_display");
+      if (tr.synth_ms > C.blank_ms) flags.push("slow_images");
+      records.push(trialRecord(tr, t, subject, session, answer, ilAfter, flags));
       save();
       $("stim").style.visibility = "hidden";
       if (C.feedback || tr.practice) {
@@ -357,11 +424,136 @@ const Task = (() => {
       if (i < nTot) next = planTrial(i < nPrac);   // make the next images during the blank
       await sleep(Math.max(0, C.blank_ms - (now() - t0)));
       if (!tr.practice && C.break_every && t % C.break_every === 0 && t < C.n_trials)
-        await pause("Break", `${t} of ${C.n_trials} trials done. Rest, then continue.`, true);
+        await pause("Break", `${t} of ${C.n_trials} trials done. Rest, then continue.${problemNote()}`, true);
     }
-    current = null;
-    records.push(Object.assign({ type: "placement_summary" }, IL.summary())); save();
-    await pause("Done", "Thank you! Please download the data.", false);
+    current = null; trialNow = null;
+    window.removeEventListener("blur", onBlur); document.removeEventListener("visibilitychange", onHide);
+    window.removeEventListener("resize", onResize);
+    records.push(Object.assign({ type: "placement_summary" }, IL.summary()));
+    const trials = records.filter(r => r.type === "trial"), counts = {};
+    for (const r of trials) for (const f of r.flags) counts[f] = (counts[f] || 0) + 1;
+    records.push({ type: "session_end", finished: new Date().toISOString(), n_trials: trials.length,
+                   n_flagged: trials.filter(r => r.flags.length).length, flags: counts,
+                   warnings: records.filter(r => r.type === "warning").map(r => r.code), storage_ok: storageOK });
+    save();
+    running = false; finished = true;
+    await pause("Done", `Thank you! Please download the data.${problemNote()}`, false);
+  }
+  // A line for the break and end screens, if anything was flagged.
+  function problemNote() {
+    const n = records.filter(r => r.type === "trial" && r.flags.length).length;
+    const w = records.filter(r => r.type === "warning").map(r => r.message);
+    const parts = [];
+    if (n) parts.push(`${n} trial${n === 1 ? " was" : "s were"} flagged (for example the window lost focus or was resized)`);
+    if (w.length) parts.push(w.join(" "));
+    return parts.length ? `\n\nNote for the experimenter: ${parts.join(". ")}` : "";
+  }
+
+  // ---------- checks ----------
+  // A fixed random stream, so that the fingerprint's trial contexts are the same every time.
+  function fixedRng(seed) {
+    let a = seed >>> 0;
+    const r = () => {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    return { rand: r, randint: k => Math.floor(r() * k) };
+  }
+  const FINGERPRINT_POINTS = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0.5, -0.25]];
+  const values = im => im[kindOf(im)];
+  // The fingerprint of the stimulus set in the current condition: a hash of the images (linear light, rounded to
+  // 16 bits) of six fixed points, with trial contexts from a fixed random stream. It changes if the set's code or
+  // data change, and it does not depend on the display settings. Also returns the time per image and whether
+  // image() gives the same image when called twice with the same arguments.
+  function fingerprint() {
+    let h1 = 0x811c9dc5, h2 = 0x9e3779b9, ms = 0, repeatable = true;
+    const add = b => { h1 = Math.imul(h1 ^ b, 16777619) >>> 0; h2 = Math.imul((h2 ^ b) + 0x7f4a7c15, 2246822519) >>> 0; };
+    const add16 = v => { const q = Math.round(Math.min(Math.max(v, 0), 1) * 65535) || 0; add(q & 255); add(q >>> 8); };
+    const rng = fixedRng(20260101);
+    add16(N / 65535);
+    FINGERPRINT_POINTS.forEach((xy, i) => {
+      const context = S.trial ? S.trial(OPT, rng) : null;
+      const t0 = now(), im = S.image(xy, i % 3, context, OPT), v = values(im);
+      ms += now() - t0;
+      add(v.length === 3 ? 1 : v.length === N * N ? 2 : 3);
+      for (let j = 0; j < v.length; j++) add16(v[j]);
+      if (i === 0) {
+        const again = values(S.image(xy, i % 3, context, OPT));
+        for (let j = 0; j < v.length && repeatable; j++) if (again[j] !== v[j] && !(again[j] !== again[j] && v[j] !== v[j])) repeatable = false;
+      }
+    });
+    if (S.background) background().forEach(add16);
+    const hex = h => h.toString(16).padStart(8, "0");
+    return { fingerprint: hex(h1) + hex(h2), image_ms: ms / FINGERPRINT_POINTS.length, repeatable };
+  }
+  function fits() {
+    const lay = layout(), need = [Math.ceil(lay.w), Math.ceil(2 * Math.max(lay.up, lay.down))];
+    return { ok: need[0] <= window.innerWidth && need[1] <= window.innerHeight, need };
+  }
+  function storageWorks() {
+    try { localStorage.setItem("oddity:test", "1"); localStorage.removeItem("oddity:test"); return true; } catch (e) { return false; }
+  }
+  // The checks made on the start screen and saved in the session header: { ..., warnings: [{ code, message,
+  // blocks }] }. A warning with blocks: true keeps the session from starting.
+  let fpCache = { key: null, value: null };
+  function startChecks() {
+    const key = `${S.name}|${S.version}|${condition()}`;
+    if (fpCache.key !== key) fpCache = { key, value: fingerprint() };
+    const fp = fpCache.value, expected = (S.fingerprints || {})[condition()] || null, fit = fits(), storage = storageWorks();
+    const zoom = window.visualViewport ? window.visualViewport.scale : 1, warnings = [];
+    const add = (code, message, blocks = false) => warnings.push({ code, message, blocks });
+    if (expected && expected !== fp.fingerprint)
+      add("fingerprint_mismatch", `The stimuli are not the ones this experiment was set up with (fingerprint ${fp.fingerprint}, `
+        + `expected ${expected}). A stimulus file may be damaged, out of date, or changed without updating the fingerprint.`,
+        C.fingerprint_mismatch !== "warn");
+    if (!fp.repeatable) add("not_repeatable", "The stimulus set gives a different image each time it is asked for the same one, "
+      + "so trials cannot be reproduced from the data file. Any randomness should come from trial().");
+    if (3 * fp.image_ms > C.blank_ms) add("slow_images", `Making a trial's images takes about ${Math.round(3 * fp.image_ms)} ms, `
+      + `longer than the ${C.blank_ms} ms gap between trials, so trials will run slower than set.`);
+    if (!fit.ok) add("does_not_fit", `The images need ${fit.need[0]}×${fit.need[1]} px but the window is `
+      + `${window.innerWidth}×${window.innerHeight}. Make the window larger or go full screen.`);
+    if (Math.abs(zoom - 1) > 0.01) add("zoomed", "The page is zoomed in (pinch zoom). Zoom out fully so that the images are shown at their true size.");
+    if (!storage) add("no_storage", "This browser will not keep a backup copy of the session. Download the data before closing the tab.");
+    return { fingerprint: fp.fingerprint, fingerprint_expected: expected, repeatable: fp.repeatable,
+             image_ms: Math.round(fp.image_ms * 100) / 100, fits: fit.ok, needs: fit.need, storage,
+             visual_viewport_scale: zoom, warnings };
+  }
+  // Median time between display frames (ms), or null if the browser reports too few frames.
+  function measureFrames(n = 30, limit = 1500) {
+    return new Promise(resolve => {
+      const times = [];
+      const finish = () => {
+        if (times.length < 10) return resolve(null);
+        const d = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+        resolve(Math.round(d[Math.floor(d.length / 2)] * 100) / 100);
+      };
+      const timer = setTimeout(finish, limit);
+      const step = t => { times.push(t); if (times.length > n) { clearTimeout(timer); finish(); } else requestAnimationFrame(step); };
+      requestAnimationFrame(step);
+    });
+  }
+  // Is canvas 0, on which `im` was just drawn, showing it exactly? pixel_exact: every canvas sits on whole device
+  // pixels at its true size. readback: the canvas holds the computed pixel values (null if it cannot be read).
+  function displayCheck(canvases, im) {
+    const dpr = window.devicePixelRatio || 1, whole = v => Math.abs(v - Math.round(v)) < 0.02;
+    const rects = canvases.map(cv => cv.getBoundingClientRect());
+    const pixel_exact = rects.every((r, k) => whole(r.left * dpr) && whole(r.top * dpr)
+      && Math.abs(r.width * dpr - canvases[k].width) < 0.02 && Math.abs(r.height * dpr - canvases[k].height) < 0.02);
+    let readback = null, readback_mismatch = null;
+    try {
+      const cv = canvases[0], sc = C.display_scale, want = pixels(im), got = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+      let bad = 0;
+      for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) {
+        const a = 4 * (y * cv.width + x), b = 4 * (Math.floor(y / sc) * N + Math.floor(x / sc));
+        if (got[a] !== want[b] || got[a + 1] !== want[b + 1] || got[a + 2] !== want[b + 2]) bad++;
+      }
+      readback_mismatch = bad / (cv.width * cv.height); readback = bad === 0;
+    } catch (e) { /* the canvas cannot be read */ }
+    return { pixel_exact, readback, readback_mismatch, device_pixel_ratio: dpr,
+             canvas_device_px: rects.map(r => [r.left, r.top, r.width].map(v => Math.round(v * dpr * 100) / 100)) };
   }
 
   // ---------- start screen ----------
@@ -372,14 +564,22 @@ const Task = (() => {
     $("task-text").textContent = what;
     $("keys").textContent = C.layout === "row" ? "the left, up or right arrow key (left, middle, right image)"
                                                : "the up, left or right arrow key (top, bottom left, bottom right image)";
-    let meta = `${S.name} (${S.version}) · condition: ${condition()} · ${C.n_trials} trials · ${N}px images × `
-             + `${C.display_scale} device px · view ${C.view_ms} ms · gamma ${C.gamma} · core ${VERSION}`;
-    const lay = layout();
-    if (lay.w > window.innerWidth || 2 * Math.max(lay.up, lay.down) > window.innerHeight)
-      meta += ` · WARNING: the stimuli need ${Math.round(lay.w)}×${Math.round(2 * Math.max(lay.up, lay.down))} px but the `
-            + `window is ${window.innerWidth}×${window.innerHeight}; go full screen or reduce display_scale.`;
-    $("meta").textContent = meta;
+    const checks = startChecks();
+    $("meta").textContent = `${S.name} (${S.version}) · condition: ${condition()} · ${C.n_trials} trials · ${N}px images × `
+      + `${C.display_scale} device px · view ${C.view_ms} ms · gamma ${C.gamma} · core ${VERSION} · fingerprint ${checks.fingerprint}`
+      + (checks.fingerprint_expected ? " (as expected)" : "") + extraMeta;
+    // Warnings are listed where they can still be acted on; one that blocks keeps Start disabled.
+    const box = $("warnings"), blocked = checks.warnings.some(w => w.blocks);
+    box.innerHTML = "";
+    for (const w of checks.warnings) {
+      const p = document.createElement("p"); p.textContent = (w.blocks ? "Cannot start: " : "Warning: ") + w.message;
+      if (w.blocks) p.className = "blocks";
+      box.appendChild(p);
+    }
+    box.style.display = checks.warnings.length ? "" : "none";
+    if (ready) $("go").disabled = blocked;
   }
+  let ready = false, extraMeta = "";
   function buildStart(params) {
     const box = $("choices");
     for (const o of S.options || []) {
@@ -402,11 +602,17 @@ const Task = (() => {
     if (params.get("lock")) box.style.display = "none";      // a link for participants: the condition cannot be changed
     for (const b of document.querySelectorAll(".dl-jsonl")) b.onclick = downloadJSONL;
     for (const b of document.querySelectorAll(".dl-csv")) b.onclick = downloadCSV;
+    ready = true; $("go").textContent = "Start";
     refreshStart();
-    $("go").disabled = false; $("go").textContent = "Start";
+    window.addEventListener("resize", () => { if ($("start").classList.contains("on")) refreshStart(); });
+    // Closing the tab during a session, or before the data are downloaded, asks for confirmation.
+    window.addEventListener("beforeunload", e => {
+      if (C.confirm_close !== false && (running || (finished && !downloaded))) { e.preventDefault(); e.returnValue = ""; }
+    });
     $("go").onclick = () => {
       const subject = $("subject").value.trim(), session = $("session").value.trim();
       if (!subject) { $("subject").focus(); return; }
+      if (startChecks().warnings.some(w => w.blocks)) { refreshStart(); return; }
       run(subject, session);
     };
   }
@@ -423,9 +629,9 @@ const Task = (() => {
   const CSS = `
   html, body { margin: 0; height: 100%; }
   body { background: #bcbcbc; color: #111; font: 16px/1.45 system-ui, sans-serif; overflow: hidden; }
-  .screen { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; }
+  .screen { position: absolute; inset: 0; display: none; align-items: center; flex-direction: column; overflow: auto; }
   .screen.on { display: flex; }
-  .panel { max-width: 620px; padding: 24px 28px; background: rgba(255,255,255,0.85); border-radius: 8px; }
+  .panel { max-width: 620px; margin: auto; padding: 24px 28px; background: rgba(255,255,255,0.85); border-radius: 8px; }
   .panel label { display: block; margin: 10px 0 4px; }
   .panel input { font: inherit; padding: 4px 6px; width: 240px; }
   .panel select { font: inherit; padding: 3px 4px; }
@@ -437,7 +643,10 @@ const Task = (() => {
          color: #111; user-select: none; pointer-events: none; z-index: 1; }
   #progress { position: absolute; bottom: 8px; right: 12px; font-size: 12px; opacity: 0.5; }
   .small { font-size: 13px; opacity: 0.75; }
-  #meta { white-space: pre-wrap; }`;
+  #meta, #pause-text { white-space: pre-wrap; }
+  #warnings { margin-top: 12px; padding: 2px 12px; border-radius: 6px; background: #fff3cd; border: 1px solid #e0c36a; font-size: 14px; }
+  #warnings p { margin: 8px 0; }
+  #warnings p.blocks { color: #a11; font-weight: 600; }`;
   const HTML = `
   <div id="start" class="screen on"><div class="panel">
     <h2 style="margin-top:0" id="title">Odd-one-out</h2>
@@ -449,6 +658,7 @@ const Task = (() => {
     <fieldset id="choices" style="margin-top:14px; border:1px solid #bbb; border-radius:6px; padding:6px 12px 10px">
       <legend class="small">Condition (saved with the data)</legend>
     </fieldset>
+    <div id="warnings" style="display:none"></div>
     <button id="go" disabled>Loading…</button>
     <p class="small" id="meta"></p>
   </div></div>
@@ -484,8 +694,12 @@ const Task = (() => {
       setup(stimulus, { options, config });
       if (!document.title) document.title = S.title || S.name;
       buildStart(params);
-      if (report) $("meta").textContent += `\n\nInterface check (${report.combinations} option combinations): `
-        + (report.ok ? "passed." : `${report.problems.length} problem(s):\n- ${report.problems.join("\n- ")}`);
+      if (report) {
+        extraMeta = `\n\nInterface check (${report.combinations} option combinations): `
+          + (report.ok ? "passed." : `${report.problems.length} problem(s):\n- ${report.problems.join("\n- ")}`)
+          + `\n\nFingerprints, to paste into the stimulus set:\nfingerprints: ${JSON.stringify(report.fingerprints, null, 1)}`;
+        refreshStart();
+      }
     } catch (e) {
       $("go").textContent = "Could not start";
       $("meta").textContent = String(e.message || e);
@@ -511,6 +725,7 @@ const Task = (() => {
     }
     combos = combos.slice(0, 64);
     const seen = new Map(), points = [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0], [2 * rand() - 1, 2 * rand() - 1]];
+    const fingerprints = {};
     for (const cb of combos) {
       const tag = Object.keys(cb).length ? ` (options ${JSON.stringify(cb)})` : "";
       try {
@@ -523,6 +738,11 @@ const Task = (() => {
         if (!Array.isArray(ax) || ax.length !== 2) problems.push(`axes${tag} must be two names`);
         if (bg.length !== 3 || bg.some(v => !(v >= 0 && v <= 1))) problems.push(`background${tag} must be within 0 ... 1`);
         if (S.info) plain(S.info(OPT), `info()${tag}`);
+        const fp = fingerprint(), expected = (S.fingerprints || {})[cond];
+        fingerprints[cond] = fp.fingerprint;
+        if (expected && expected !== fp.fingerprint) problems.push(`fingerprint${tag} is ${fp.fingerprint}, but the set gives ${expected}`);
+        if (3 * fp.image_ms > C.blank_ms) problems.push(`a trial's images take about ${Math.round(3 * fp.image_ms)} ms to make${tag}, `
+          + `longer than the ${C.blank_ms} ms gap between trials`);
         if (S.instructions && typeof S.instructions(OPT) !== "string") problems.push(`instructions()${tag} must return a string`);
         for (const xy of points) {
           const at = ` at (${xy.map(v => v.toFixed(2)).join(", ")})${tag}`;
@@ -531,7 +751,11 @@ const Task = (() => {
           for (const k of [0, 1, 2]) {
             const im = S.image(xy, k, context, OPT);
             pixels(im);                                      // throws on a wrong kind or size
-            const v = im.lum || im.rgb || im.uniform;
+            const v = im.lum || im.rgb || im.uniform, again = values(S.image(xy, k, context, OPT));
+            for (let i = 0; i < v.length; i++) if (again[i] !== v[i] && !(again[i] !== again[i] && v[i] !== v[i])) {
+              problems.push(`image()${tag} gives a different image when called twice with the same arguments: `
+                          + "randomness must come from trial(), so that trials can be reproduced"); break;
+            }
             let lo = Infinity, hi = -Infinity, bad = false;
             for (let i = 0; i < v.length; i++) { const x = v[i]; if (!(x === x)) bad = true; if (x < lo) lo = x; if (x > hi) hi = x; }
             if (bad) problems.push(`image${at} contains NaN`);
@@ -543,12 +767,12 @@ const Task = (() => {
       } catch (e) { problems.push(`${String(e.message || e)}${tag}`); }
     }
     const unique = [...new Set(problems)];
-    return { ok: unique.length === 0, problems: unique, combinations: combos.length };
+    return { ok: unique.length === 0, problems: unique, combinations: combos.length, fingerprints };
   }
 
   return {
     VERSION, start, check, setup, condition, axes, startPlacement, planTrial, easyTrial, pixels, encode, aperture, keyPosition,
-    toCSV, trialRecord, records, hasDOM,
+    toCSV, trialRecord, records, hasDOM, fingerprint, startChecks, measureFrames,
     get current() { return current; }, get config() { return C; }, get options() { return OPT; },
     get placement() { return IL; },
   };

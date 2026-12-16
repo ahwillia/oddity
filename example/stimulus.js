@@ -38,6 +38,13 @@ window.STIMULUS = (() => {
     },
     describe: (xy, opt) => lab(xy, opt),
     info: opt => ({ space: "CIELAB (D65) -> sRGB, uncalibrated", lightness: +opt.lightness, radius: RADIUS[opt.lightness] }),
+    // What the images of each condition should be (shown on the start screen; index.html?check=1 lists them all).
+    // The session will not start if this browser makes different images. Update these when the stimuli change.
+    fingerprints: {
+      "L*=50 | radius=20": "ccc59e6b9830f5f5",
+      "L*=60 | radius=20": "a6c1ea8fd878138f",
+      "L*=70 | radius=25": "362f370cb1d9a33c",
+    },
     _labToLinear: labToLinear,
   };
 })();
