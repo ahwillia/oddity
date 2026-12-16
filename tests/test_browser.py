@@ -1,0 +1,195 @@
+"""End-to-end test in a real browser: whole sessions run in headless Chrome with a scripted observer, and the data
+file is checked against what the observer did. Skipped when Chrome is not installed.
+
+The scripted observer cycles through four kinds of answer: the correct image by arrow key before the images
+vanish, the correct image by click after they vanish, always the up arrow, and always a click on image 3.
+"""
+from __future__ import annotations
+
+import functools
+import html
+import http.server
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+
+import pytest
+
+from jsenv import ROOT
+
+CHROME = next((p for p in ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", shutil.which("google-chrome"),
+                           shutil.which("chromium"), shutil.which("chromium-browser")] if p and os.path.exists(p)), None)
+pytestmark = pytest.mark.skipif(CHROME is None, reason="Chrome is not installed")
+
+DRIVER = """
+<script>window.CORE_CONFIG.n_practice = 2; window.CORE_CONFIG.break_every = 5;</script>
+<script>
+window.onerror = m => { const p = document.createElement("pre"); p.id = "ERR"; p.textContent = m; document.body.appendChild(p); };
+window.addEventListener("unhandledrejection", e => window.onerror(String(e.reason && e.reason.message || e.reason)));
+Task.boot();
+const DID = []; let shown = null, started = false;
+const on = id => document.getElementById(id).classList.contains("on");
+const KEY = { 1: "ArrowUp", 2: "ArrowLeft", 3: "ArrowRight" };
+const tick = setInterval(() => {
+  const go = document.getElementById("go");
+  if (!started) {
+    if (on("choose")) { clearInterval(tick); return; }
+    if (!go.disabled) { started = true; document.getElementById("subject").value = "robot"; go.click(); }
+    return;
+  }
+  const finished = Task.records.some(r => r.type === "placement_summary");
+  if (on("pause") && !finished) { document.getElementById("resume").click(); return; }
+  if (on("pause") && finished) {
+    clearInterval(tick);
+    const pre = document.createElement("pre"); pre.id = "RESULT";
+    pre.textContent = JSON.stringify({ did: DID, records: Task.records, stored: Object.keys(localStorage),
+                                       background: getComputedStyle(document.body).backgroundColor,
+                                       radius: [...document.querySelectorAll("#stim canvas")].map(c => c.style.borderRadius) });
+    document.body.appendChild(pre);
+    return;
+  }
+  const stim = document.getElementById("stim");
+  if (on("trial") && stim.style.visibility === "visible" && Task.current) {
+    if (shown === null) { shown = performance.now(); return; }
+    const kind = DID.length % 4, late = kind === 1 || kind === 3, waited = performance.now() - shown;
+    if (waited < (late ? 1300 : 200)) return;
+    const pos = kind < 2 ? Task.current.odd : kind === 2 ? 1 : 3, click = kind === 1 || kind === 3;
+    DID.push({ pos, input: click ? "click" : KEY[pos], late, odd: Task.current.odd, opacity: stim.style.opacity });
+    shown = null;
+    if (click) document.querySelector(`#stim canvas[data-position="${pos}"]`).click();
+    else window.dispatchEvent(new KeyboardEvent("keydown", { code: KEY[pos] }));
+  }
+}, 20);
+</script>
+"""
+
+
+# A stimulus set written to stimuli/probe-tmp/ for the test and removed afterwards.
+PROBE_SET = {
+    "table.js": "window.PROBE_TABLE = [1, 2, 3];",
+    "stimulus.js": """
+window.STIMULUS = {
+  name: "probe-tmp", version: null, size: null, scripts: ["table.js"],
+  config: { background: 0.35, aperture: "square" },
+  options: [],
+  init() {                                   // version, size and options are only known once table.js has loaded
+    this.version = "probe-7"; this.size = 8 * window.PROBE_TABLE.length;
+    this.options = [{ id: "tilt", choices: [["flat", "flat"], ["steep", "steep"]], value: "flat" }];
+  },
+  axes: opt => [opt.tilt + " x", "y"],
+  trial: (opt, rng) => ({ seed: rng.randint(1000) }),
+  image(xy, k, context) {
+    return { lum: new Float64Array(this.size * this.size).fill((xy[0] + 1) / 2), log: { k, seed: context.seed, x: xy[0] } };
+  },
+  info: () => ({ table: window.PROBE_TABLE }),
+};
+""",
+}
+
+
+@pytest.fixture(scope="module")
+def site(tmp_path_factory):
+    """The repository served over HTTP, with a copy of index.html that also runs the scripted observer."""
+    page = open(os.path.join(ROOT, "index.html")).read()
+    assert page.count("<script>Task.boot();</script>") == 1
+    driver = os.path.join(ROOT, "_robot.html")
+    with open(driver, "w") as f:
+        f.write(page.replace("<script>Task.boot();</script>", DRIVER))
+    probe = os.path.join(ROOT, "stimuli", "probe-tmp")
+    os.makedirs(probe, exist_ok=True)
+    for name, text in PROBE_SET.items():
+        with open(os.path.join(probe, name), "w") as f:
+            f.write(text)
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT)
+    handler.log_message = lambda *a, **k: None
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}", tmp_path_factory
+    srv.shutdown()
+    os.remove(driver)
+    shutil.rmtree(probe)
+
+
+def dom(site, query, page="_robot.html"):
+    url, tmp = site
+    out = subprocess.run([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={tmp.mktemp('chrome')}",
+                          "--virtual-time-budget=3000000", "--dump-dom", f"{url}/{page}{query}"],
+                         capture_output=True, text=True, timeout=600).stdout
+    err = re.search(r'<pre id="ERR">(.*?)</pre>', out, re.S)
+    assert not err, html.unescape(err.group(1))
+    return out
+
+
+def session(site, query):
+    m = re.search(r'<pre id="RESULT">(.*?)</pre>', dom(site, query), re.S)
+    assert m, "the session did not finish"
+    return json.loads(html.unescape(m.group(1)))
+
+
+def check(out, n_trials, n_practice=2):
+    R, did = out["records"], out["did"]
+    head, trials = R[0], [r for r in R if r["type"] == "trial"]
+    assert head["type"] == "session" and R[-1]["type"] == "placement_summary"
+    assert [t["practice"] for t in trials] == [True] * n_practice + [False] * n_trials
+    assert [t["trial"] for t in trials] == list(range(1, n_practice + 1)) + list(range(1, n_trials + 1))
+    assert len(did) == len(trials)
+    for t, d in zip(trials, did):
+        assert t["response"] == d["pos"] and t["response_input"] == d["input"] and t["odd_position"] == d["odd"]
+        assert t["correct"] == (d["pos"] == d["odd"])
+        if d["late"]:                   # the images had vanished: shown for view_ms, to within a frame or two
+            assert d["opacity"] == "0" and 990 <= t["shown_ms"] <= 1060 and t["rt_ms"] > t["shown_ms"]
+        else:
+            assert d["opacity"] == "1" and t["shown_ms"] is None and t["rt_ms"] < 1000
+        assert t["condition"] == head["condition"] and len(t["images"]) == 3
+        assert t["placement"] == ("practice" if t["practice"] else t["placement"]) and t["placement"] in ("practice", "catch", "interleaved")
+        if t["placement"] == "interleaved":
+            assert t["ref_id"] is not None and t["ref_trial"] >= 1
+    assert all(t["correct"] for i, t in enumerate(trials) if i % 4 < 2)      # the observer's two "correct" kinds
+    assert any(k.startswith("oddity-placement:") for k in out["stored"])          # the placement state was saved
+    # discs are clipped, so no canvas corner covers a neighbour; square images are not
+    assert out["radius"] == (["50%"] * 3 if head["config"]["aperture"] == "circle" else [""] * 3)
+    return head, trials
+
+
+def test_front_page_lists_the_stimulus_sets(site):
+    page = dom(site, "", page="index.html")
+    assert 'href="?stimulus=color-patches"' in page
+    assert re.search(r'<div id="choose" class="screen on"', page)
+
+
+def test_colour_session(site):
+    out = session(site, "?stimulus=color-patches&trials=14&lightness=60&session=3")
+    head, trials = check(out, 14)
+    assert head["stimulus"]["name"] == "color-patches" and head["options"] == dict(lightness=60)
+    assert head["condition"] == "L*=60 | radius=20" and head["session"] == "3" and head["config"]["n_trials"] == 14
+    assert head["stimulus"]["axes"] == ["a*", "b*"] and head["config"]["gamma"] == "srgb"
+    for t in trials:
+        assert t["stimulus_ref"]["L"] == 60 and abs(t["stimulus_ref"]["a"] - 20 * t["ref_xy"][0]) < 1e-9
+        odd = t["odd_position"] - 1
+        assert t["images"][odd] != t["images"][(odd + 1) % 3] and t["images"][(odd + 1) % 3] == t["images"][(odd + 2) % 3]
+    g = round(255 * (1.055 * head["background"][0] ** (1 / 2.4) - 0.055))
+    assert out["background"] == f"rgb({g}, {g}, {g})"
+
+
+def test_session_of_a_set_with_extra_files_and_a_trial_context(site):
+    """A temporary set that uses what the colour example does not: scripts, init(), trial(), lum images, axes(opt)."""
+    out = session(site, "?stimulus=probe-tmp&trials=6&tilt=steep")
+    head, trials = check(out, 6)
+    assert head["stimulus"] == dict(name="probe-tmp", version="probe-7", axes=["steep x", "y"], size=24, info=dict(table=[1, 2, 3]))
+    assert head["condition"] == "tilt=steep" and head["config"]["background"] == 0.35
+    for t in trials:
+        assert set(t["context"]) == {"seed"} and 0 <= t["context"]["seed"] < 1000
+        assert [im["seed"] for im in t["images"]] == [t["context"]["seed"]] * 3 and [im["k"] for im in t["images"]] == [0, 1, 2]
+        odd = t["odd_position"] - 1
+        assert t["images"][odd]["x"] == t["probe_xy"][0] and t["images"][(odd + 1) % 3]["x"] == t["ref_xy"][0]
+
+
+def test_an_unknown_option_value_is_reported(site):
+    url, tmp = site
+    out = subprocess.run([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={tmp.mktemp('chrome')}",
+                          "--virtual-time-budget=20000", "--dump-dom", f"{url}/index.html?stimulus=color-patches&lightness=99"],
+                         capture_output=True, text=True, timeout=120).stdout
+    assert 'no choice "99"' in out and "Could not start" in out

@@ -1,0 +1,57 @@
+// Core settings: the defaults for every stimulus set. A stimulus set overrides any of them in its `config`
+// (stimuli/<name>/stimulus.js), and the settings actually used are saved in each session's header record.
+// Change settings only between experiments: data collected with different settings should not be pooled.
+window.CORE_CONFIG = {
+  // ---- layout ----
+  display_scale: 2,         // integer upsampling: 1 image pixel = display_scale *device* pixels (no smoothing)
+  gap_px: 48,               // minimum clear gap between neighbouring images, in device pixels
+  // "triangle": images at the corners of an equilateral triangle (1 = top, 2 = bottom left, 3 = bottom right),
+  // fixation at the centroid. "row": left to right.
+  layout: "triangle",
+  // "circle": a disc (diameter = image size) fading into the background over aperture_edge_px image pixels.
+  // "square": the full image.
+  aperture: "circle",
+  aperture_edge_px: 4,
+
+  // ---- light ----
+  // Stimulus sets give images in linear light, 0 ... 1 (fraction of display white, per channel).
+  // gamma: 2.2 -> pixel = round(255 * L^(1/2.2)); "srgb" -> the sRGB transfer curve; 1 -> a display that is
+  // linearized by a calibration table.
+  gamma: 2.2,
+  background: 0.2,          // linear light of the background: a number (grey) or [r, g, b]
+
+  // ---- session ----
+  n_trials: 400,
+  break_every: 100,
+  n_practice: 10,           // easy practice trials with feedback, logged with practice: true
+  practice_distance: 1.2,   // reference-probe distance of practice trials (box units; the box is [-1, 1]^2)
+  catch_rate: 0.05,         // share of main trials that are very easy, to check attention; not used by placement
+  catch_distance: 1.2,
+
+  // ---- timing (ms) ----
+  fixation_ms: 500,
+  // The images are shown for view_ms, then the stimuli go blank (fixation stays) and the answer can still be
+  // given. null = the images stay until the response. Each trial logs the measured display time (shown_ms).
+  view_ms: 1000,
+  blank_ms: 500,
+  feedback: true,
+  feedback_ms: 400,
+
+  // ---- trial placement (core/placement.js): interleaved per-reference staircases ----
+  // K references are active at once and shown in turn, each with its own direction and its own weighted up/down
+  // staircase on the reference-probe distance (target 2/3 correct). A reference retires after >= min_correct
+  // correct and >= min_wrong wrong answers (or max_trials) and the next point of a scrambled Sobol sequence over
+  // (x, y, direction) replaces it. New references start at the median final distance of their nearest retired
+  // neighbours (alpha until enough have retired). A subject's sequence position and retired references are kept
+  // in the browser per stimulus set and condition, so later sessions continue where the last one stopped.
+  interleaved: {
+    K: 50,
+    alpha: 0.3,             // starting distance until 10 references have retired: tune per stimulus set
+    target_p: 2 / 3,
+    down: 0.8,              // distance x 0.8 after a correct answer, x 0.8^-2 = 1.56 after an error
+    down_first: 0.6,        // larger steps until the reference's first error
+    min_correct: 2, min_wrong: 2,
+    max_trials: 12,
+    neighbours: 5,
+  },
+};

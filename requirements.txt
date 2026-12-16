@@ -1,0 +1,6 @@
+# Only for the Python helpers and the tests: the task itself needs nothing but a browser.
+numpy
+scipy
+matplotlib
+pytest
+mini-racer      # runs the task's JavaScript from Python (tests, python/simulate.py)

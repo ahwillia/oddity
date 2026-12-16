@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Odd-one-out</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { background: #bcbcbc; color: #111; font: 16px/1.45 system-ui, sans-serif; overflow: hidden; }
+  .screen { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; }
+  .screen.on { display: flex; }
+  .panel { max-width: 620px; padding: 24px 28px; background: rgba(255,255,255,0.85); border-radius: 8px; }
+  .panel label { display: block; margin: 10px 0 4px; }
+  .panel input { font: inherit; padding: 4px 6px; width: 240px; }
+  .panel select { font: inherit; padding: 3px 4px; }
+  button { font: inherit; padding: 6px 14px; margin: 12px 8px 0 0; cursor: pointer; }
+  #arena { position: absolute; }
+  #stim { position: absolute; inset: 0; }
+  #stim canvas { position: absolute; display: block; image-rendering: pixelated; cursor: pointer; }
+  #fix { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 32px monospace; line-height: 1;
+         color: #111; user-select: none; pointer-events: none; z-index: 1; }
+  #progress { position: absolute; bottom: 8px; right: 12px; font-size: 12px; opacity: 0.5; }
+  .small { font-size: 13px; opacity: 0.75; }
+</style>
+</head>
+<body>
+<!-- Shown when the address names no stimulus set: index.html?stimulus=<name> -->
+<div id="choose" class="screen"><div class="panel">
+  <h2 style="margin-top:0">Odd-one-out experiments</h2>
+  <p>Choose a stimulus set:</p>
+  <ul id="sets"></ul>
+</div></div>
+
+<div id="start" class="screen on"><div class="panel">
+  <h2 style="margin-top:0" id="title">Odd-one-out</h2>
+  <p><span id="task-text"></span> Choose the odd one by clicking it or pressing <span id="keys">an arrow key</span>.
+     Keep your eyes on the central cross throughout each trial.
+     The first few trials are practice and are easy. Many later trials will be hard: just give your best guess.</p>
+  <label>Subject <input id="subject" autocomplete="off"></label>
+  <label>Session <input id="session" value="1" autocomplete="off"></label>
+  <fieldset id="choices" style="margin-top:14px; border:1px solid #bbb; border-radius:6px; padding:6px 12px 10px">
+    <legend class="small">Condition (saved with the data)</legend>
+  </fieldset>
+  <button id="go" disabled>Loading…</button>
+  <p class="small" id="meta"></p>
+</div></div>
+
+<div id="trial" class="screen">
+  <div id="arena"><div id="stim"></div></div>
+  <div id="fix">+</div>
+</div>
+
+<div id="pause" class="screen"><div class="panel">
+  <h3 style="margin-top:0" id="pause-title">Break</h3>
+  <p id="pause-text"></p>
+  <button id="resume">Continue</button>
+  <button class="dl-jsonl">Download JSONL</button>
+  <button class="dl-csv">Download CSV</button>
+</div></div>
+
+<div id="progress"></div>
+
+<script src="core/config.js"></script>
+<script src="core/placement.js"></script>
+<script src="core/task.js"></script>
+<script src="stimuli/index.js"></script>
+<script>Task.boot();</script>
+</body>
+</html>

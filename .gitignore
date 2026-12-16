@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+# written and removed by tests/test_browser.py
+_robot.html
+stimuli/*-tmp/
+# your data (remove this line to keep data in the repository)
+data/
