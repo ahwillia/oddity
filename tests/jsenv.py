@@ -31,7 +31,8 @@ def read(*parts):
 
 
 def context(stimulus=None, stimulus_js=None, over=None):
-    """A JS context with the core loaded and, if given, a stimulus set (by folder name, or as source text) set up."""
+    """A JS context with the core loaded and, if given, a stimulus set set up: `stimulus` is a folder of the
+    repository holding a stimulus.js (e.g. "example"), `stimulus_js` is source text."""
     c = MiniRacer()
     c.eval(STUBS)
     for f in ("config.js", "placement.js", "task.js"):
@@ -39,9 +40,9 @@ def context(stimulus=None, stimulus_js=None, over=None):
     if stimulus_js is not None:
         c.eval(stimulus_js)
     elif stimulus is not None:
-        c.eval(read("stimuli", stimulus, "stimulus.js"))
+        c.eval(read(stimulus, "stimulus.js"))
         for f in js(c, "window.STIMULUS.scripts || []"):
-            c.eval(read("stimuli", stimulus, f))
+            c.eval(read(stimulus, f))
         c.eval("if (window.STIMULUS.init) window.STIMULUS.init();")
     if stimulus is not None or stimulus_js is not None:
         c.eval(f"Task.setup(window.STIMULUS, {json.dumps(over or {})});")

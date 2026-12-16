@@ -1,6 +1,6 @@
 // Example stimulus set: uniform colour discs in the (a*, b*) plane of CIELAB at a fixed lightness.
 //
-// This is a template to copy, and it shows the whole interface (see core/task.js and the README). It is NOT a
+// This is a template to copy, and it shows most of the interface (see core/task.js and the README). It is NOT a
 // calibrated colour experiment: the colours are converted to sRGB and shown on whatever display the browser has,
 // so (a*, b*) are nominal. A real colour experiment needs the display's measured primaries and gamma here.
 //

@@ -1,6 +1,5 @@
-# Only for the Python helpers and the tests: the task itself needs nothing but a browser.
+# Only for the tests: the task itself needs nothing but a browser.
 numpy
-scipy
-matplotlib
+scipy           # one test compares the Sobol sequence with SciPy's
 pytest
-mini-racer      # runs the task's JavaScript from Python (tests, python/simulate.py)
+mini-racer      # runs the task's JavaScript from Python

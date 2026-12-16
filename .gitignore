@@ -4,6 +4,6 @@ __pycache__/
 .DS_Store
 # written and removed by tests/test_browser.py
 _robot.html
-stimuli/*-tmp/
+probe-tmp/
 # your data (remove this line to keep data in the repository)
 data/

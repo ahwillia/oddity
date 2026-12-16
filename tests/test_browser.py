@@ -29,14 +29,14 @@ DRIVER = """
 <script>
 window.onerror = m => { const p = document.createElement("pre"); p.id = "ERR"; p.textContent = m; document.body.appendChild(p); };
 window.addEventListener("unhandledrejection", e => window.onerror(String(e.reason && e.reason.message || e.reason)));
-Task.boot();
+Task.start(window.STIMULUS);
 const DID = []; let shown = null, started = false;
 const on = id => document.getElementById(id).classList.contains("on");
 const KEY = { 1: "ArrowUp", 2: "ArrowLeft", 3: "ArrowRight" };
 const tick = setInterval(() => {
   const go = document.getElementById("go");
+  if (!go) return;                              // the screens are not built yet
   if (!started) {
-    if (on("choose")) { clearInterval(tick); return; }
     if (!go.disabled) { started = true; document.getElementById("subject").value = "robot"; go.click(); }
     return;
   }
@@ -67,8 +67,14 @@ const tick = setInterval(() => {
 """
 
 
-# A stimulus set written to stimuli/probe-tmp/ for the test and removed afterwards.
+# A second experiment, written to probe-tmp/ for the test and removed afterwards: a page with the scripts in
+# <head>, and a stimulus set that uses what the colour example does not.
+PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<script src="../core/config.js"></script><script src="../core/placement.js"></script><script src="../core/task.js"></script>
+<script src="stimulus.js"></script>
+<script>Task.start(window.STIMULUS);</script></head><body></body></html>"""
 PROBE_SET = {
+    "index.html": PAGE,
     "table.js": "window.PROBE_TABLE = [1, 2, 3];",
     "stimulus.js": """
 window.STIMULUS = {
@@ -90,30 +96,35 @@ window.STIMULUS = {
 }
 
 
+START = "<script>Task.start(window.STIMULUS);</script>"
+
+
 @pytest.fixture(scope="module")
 def site(tmp_path_factory):
-    """The repository served over HTTP, with a copy of index.html that also runs the scripted observer."""
-    page = open(os.path.join(ROOT, "index.html")).read()
-    assert page.count("<script>Task.boot();</script>") == 1
-    driver = os.path.join(ROOT, "_robot.html")
-    with open(driver, "w") as f:
-        f.write(page.replace("<script>Task.boot();</script>", DRIVER))
-    probe = os.path.join(ROOT, "stimuli", "probe-tmp")
+    """The repository served over HTTP. Each experiment folder gets a _robot.html: its page with the scripted
+    observer in place of the plain Task.start()."""
+    probe = os.path.join(ROOT, "probe-tmp")
     os.makedirs(probe, exist_ok=True)
     for name, text in PROBE_SET.items():
         with open(os.path.join(probe, name), "w") as f:
             f.write(text)
+    robots = []
+    for folder in ("example", "probe-tmp"):
+        page = open(os.path.join(ROOT, folder, "index.html")).read()
+        assert page.count(START) == 1
+        robots.append(os.path.join(ROOT, folder, "_robot.html"))
+        with open(robots[-1], "w") as f:
+            f.write(page.replace(START, DRIVER))
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT)
-    handler.log_message = lambda *a, **k: None
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_address[1]}", tmp_path_factory
     srv.shutdown()
-    os.remove(driver)
+    os.remove(robots[0])
     shutil.rmtree(probe)
 
 
-def dom(site, query, page="_robot.html"):
+def dom(site, query, page="example/_robot.html"):
     url, tmp = site
     out = subprocess.run([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={tmp.mktemp('chrome')}",
                           "--virtual-time-budget=3000000", "--dump-dom", f"{url}/{page}{query}"],
@@ -123,8 +134,8 @@ def dom(site, query, page="_robot.html"):
     return out
 
 
-def session(site, query):
-    m = re.search(r'<pre id="RESULT">(.*?)</pre>', dom(site, query), re.S)
+def session(site, query, folder="example"):
+    m = re.search(r'<pre id="RESULT">(.*?)</pre>', dom(site, query, f"{folder}/_robot.html"), re.S)
     assert m, "the session did not finish"
     return json.loads(html.unescape(m.group(1)))
 
@@ -154,14 +165,13 @@ def check(out, n_trials, n_practice=2):
     return head, trials
 
 
-def test_front_page_lists_the_stimulus_sets(site):
+def test_front_page_forwards_to_the_example(site):
     page = dom(site, "", page="index.html")
-    assert 'href="?stimulus=color-patches"' in page
-    assert re.search(r'<div id="choose" class="screen on"', page)
+    assert "Colour odd-one-out" in page and '<button id="go">Start</button>' in page
 
 
 def test_colour_session(site):
-    out = session(site, "?stimulus=color-patches&trials=14&lightness=60&session=3")
+    out = session(site, "?trials=14&lightness=60&session=3")
     head, trials = check(out, 14)
     assert head["stimulus"]["name"] == "color-patches" and head["options"] == dict(lightness=60)
     assert head["condition"] == "L*=60 | radius=20" and head["session"] == "3" and head["config"]["n_trials"] == 14
@@ -174,9 +184,10 @@ def test_colour_session(site):
     assert out["background"] == f"rgb({g}, {g}, {g})"
 
 
-def test_session_of_a_set_with_extra_files_and_a_trial_context(site):
-    """A temporary set that uses what the colour example does not: scripts, init(), trial(), lum images, axes(opt)."""
-    out = session(site, "?stimulus=probe-tmp&trials=6&tilt=steep")
+def test_session_of_a_second_experiment(site):
+    """A temporary experiment that uses what the colour example does not: scripts, init(), trial(), lum images,
+    axes(opt), and a page that calls Task.start() from <head>."""
+    out = session(site, "?trials=6&tilt=steep", folder="probe-tmp")
     head, trials = check(out, 6)
     assert head["stimulus"] == dict(name="probe-tmp", version="probe-7", axes=["steep x", "y"], size=24, info=dict(table=[1, 2, 3]))
     assert head["condition"] == "tilt=steep" and head["config"]["background"] == 0.35
@@ -190,6 +201,11 @@ def test_session_of_a_set_with_extra_files_and_a_trial_context(site):
 def test_an_unknown_option_value_is_reported(site):
     url, tmp = site
     out = subprocess.run([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={tmp.mktemp('chrome')}",
-                          "--virtual-time-budget=20000", "--dump-dom", f"{url}/index.html?stimulus=color-patches&lightness=99"],
+                          "--virtual-time-budget=20000", "--dump-dom", f"{url}/example/index.html?lightness=99"],
                          capture_output=True, text=True, timeout=120).stdout
     assert 'no choice "99"' in out and "Could not start" in out
+
+
+def test_check_in_the_page(site):
+    page = dom(site, "?check=1", page="example/index.html")
+    assert "Interface check (3 option combinations): passed." in page

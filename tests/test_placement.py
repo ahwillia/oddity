@@ -10,7 +10,7 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.join(HERE, "..")
-sys.path.insert(0, os.path.join(KIT, "python"))
+sys.path.insert(0, HERE)
 MiniRacer = pytest.importorskip("py_mini_racer").MiniRacer
 
 

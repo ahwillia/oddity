@@ -17,7 +17,7 @@
 // reference, so a subject's next session can continue the sequence instead of repeating it, and `retired` carries the
 // earlier sessions' retired references, so the neighbour starting rule works from the first trial.
 //
-// Pure JavaScript with no DOM: the app uses it, and python/simulate.py runs the same code.
+// Pure JavaScript with no DOM: the app uses it, and tests/simulate.py runs the same code.
 const Placement = (() => {
   // ---- Sobol sequence, 3 dimensions (direction numbers: Joe & Kuo 2008, dims 1-3) ----
   const BITS = 32;

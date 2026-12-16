@@ -1,5 +1,5 @@
 // Core settings: the defaults for every stimulus set. A stimulus set overrides any of them in its `config`
-// (stimuli/<name>/stimulus.js), and the settings actually used are saved in each session's header record.
+// (in its stimulus.js), and the settings actually used are saved in each session's header record.
 // Change settings only between experiments: data collected with different settings should not be pooled.
 window.CORE_CONFIG = {
   // ---- layout ----

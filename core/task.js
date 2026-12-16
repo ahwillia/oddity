@@ -1,8 +1,17 @@
-// The three-image odd-one-out task, for any stimulus set. See README.md ("Adding a stimulus set").
+// The three-image odd-one-out task, for any stimulus set. See README.md.
 //
-// A stimulus set is an object (window.STIMULUS, defined in stimuli/<name>/stimulus.js) that turns a point (x, y) of
-// a two-dimensional stimulus space, the box [-1, 1]^2, into an image. This file does everything else: the trial
-// loop and its timing, the layout, responses, trial placement (core/placement.js), and the data files.
+// An experiment is a page that loads this core and a stimulus set, then calls Task.start(STIMULUS):
+//
+//   <script src=".../core/config.js"></script>
+//   <script src=".../core/placement.js"></script>
+//   <script src=".../core/task.js"></script>
+//   <script src="stimulus.js"></script>             <!-- defines window.STIMULUS -->
+//   <script>Task.start(window.STIMULUS);</script>
+//
+// A stimulus set is an object that turns a point (x, y) of a two-dimensional stimulus space, the box [-1, 1]^2,
+// into an image. This file does everything else: the screens, the trial loop and its timing, the layout,
+// responses, trial placement (core/placement.js), and the data files. Task.check(STIMULUS) tests a set against
+// this interface.
 //
 //   name, version       strings; data are only pooled within one name, version and condition
 //   title               shown on the start screen
@@ -13,7 +22,7 @@
 //                       lum: size*size luminances; rgb: 3*size*size values (r, g, b per pixel); uniform: [r, g, b].
 //                       log (optional) is saved with the trial.
 //   optional:
-//   scripts             further files of the set's folder, loaded in order before init()
+//   scripts             further files to load, in order, before init() (paths relative to the page)
 //   init()              called once when the scripts have loaded (may return a promise)
 //   config              overrides of core/config.js
 //   options             start-screen menus: [{ id, label, choices: [[value, text], ...], value }]
@@ -410,35 +419,73 @@ const Task = (() => {
       document.head.appendChild(s);
     });
   }
-  // index.html?stimulus=<name>[&<option id>=<value>...][&trials=N][&subject=...][&session=...][&lock=1]
-  async function boot() {
-    const params = new URLSearchParams(location.search), name = params.get("stimulus");
-    const sets = window.STIMULUS_SETS || [];
-    if (!name) {                                    // no stimulus set chosen: list them
-      const list = $("sets");
-      for (const s of sets) {
-        const li = document.createElement("li"), a = document.createElement("a");
-        a.href = `?stimulus=${encodeURIComponent(s.name)}`; a.textContent = s.title || s.name;
-        li.appendChild(a); if (s.about) li.appendChild(document.createTextNode(` — ${s.about}`));
-        list.appendChild(li);
-      }
-      show("choose");
-      return;
-    }
+  // ---------- the screens ----------
+  const CSS = `
+  html, body { margin: 0; height: 100%; }
+  body { background: #bcbcbc; color: #111; font: 16px/1.45 system-ui, sans-serif; overflow: hidden; }
+  .screen { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; }
+  .screen.on { display: flex; }
+  .panel { max-width: 620px; padding: 24px 28px; background: rgba(255,255,255,0.85); border-radius: 8px; }
+  .panel label { display: block; margin: 10px 0 4px; }
+  .panel input { font: inherit; padding: 4px 6px; width: 240px; }
+  .panel select { font: inherit; padding: 3px 4px; }
+  button { font: inherit; padding: 6px 14px; margin: 12px 8px 0 0; cursor: pointer; }
+  #arena { position: absolute; }
+  #stim { position: absolute; inset: 0; }
+  #stim canvas { position: absolute; display: block; image-rendering: pixelated; cursor: pointer; }
+  #fix { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 32px monospace; line-height: 1;
+         color: #111; user-select: none; pointer-events: none; z-index: 1; }
+  #progress { position: absolute; bottom: 8px; right: 12px; font-size: 12px; opacity: 0.5; }
+  .small { font-size: 13px; opacity: 0.75; }
+  #meta { white-space: pre-wrap; }`;
+  const HTML = `
+  <div id="start" class="screen on"><div class="panel">
+    <h2 style="margin-top:0" id="title">Odd-one-out</h2>
+    <p><span id="task-text"></span> Choose the odd one by clicking it or pressing <span id="keys">an arrow key</span>.
+       Keep your eyes on the central cross throughout each trial.
+       The first few trials are practice and are easy. Many later trials will be hard: just give your best guess.</p>
+    <label>Subject <input id="subject" autocomplete="off"></label>
+    <label>Session <input id="session" value="1" autocomplete="off"></label>
+    <fieldset id="choices" style="margin-top:14px; border:1px solid #bbb; border-radius:6px; padding:6px 12px 10px">
+      <legend class="small">Condition (saved with the data)</legend>
+    </fieldset>
+    <button id="go" disabled>Loading…</button>
+    <p class="small" id="meta"></p>
+  </div></div>
+  <div id="trial" class="screen"><div id="arena"><div id="stim"></div></div><div id="fix">+</div></div>
+  <div id="pause" class="screen"><div class="panel">
+    <h3 style="margin-top:0" id="pause-title">Break</h3>
+    <p id="pause-text"></p>
+    <button id="resume">Continue</button>
+    <button class="dl-jsonl">Download JSONL</button>
+    <button class="dl-csv">Download CSV</button>
+  </div></div>
+  <div id="progress"></div>`;
+  function mount() {
+    if ($("start")) return;
+    const style = document.createElement("style"); style.textContent = CSS; document.head.appendChild(style);
+    document.body.insertAdjacentHTML("beforeend", HTML);
+  }
+
+  // Task.start(stimulus[, { config, options }]): build the screens, load the set's files and show the start screen.
+  // The page address can preset things: ?<option id>=<value>&trials=N&subject=...&session=...&lock=1&check=1
+  async function start(stimulus, over = {}) {
+    if (!document.body) await new Promise(r => document.addEventListener("DOMContentLoaded", r, { once: true }));
+    mount();
+    const params = new URLSearchParams(location.search);
     try {
-      if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name)) throw new Error(`"${name}" is not a valid stimulus set name`);
-      const dir = `stimuli/${name}/`;
-      await loadScript(`${dir}stimulus.js`);
-      const stim = window.STIMULUS;
-      if (!stim) throw new Error(`${dir}stimulus.js did not define window.STIMULUS`);
-      for (const f of stim.scripts || []) await loadScript(dir + f);
-      if (stim.init) await stim.init();
-      const options = {};
-      for (const o of stim.options || []) if (params.has(o.id)) options[o.id] = params.get(o.id);
-      const config = {};
+      if (!stimulus) throw new Error("Task.start() needs a stimulus set (is window.STIMULUS defined?)");
+      for (const f of stimulus.scripts || []) await loadScript(f);
+      if (stimulus.init) await stimulus.init();
+      const options = Object.assign({}, over.options), config = Object.assign({}, over.config);
+      for (const o of stimulus.options || []) if (params.has(o.id)) options[o.id] = params.get(o.id);
       if (parseInt(params.get("trials"), 10) > 0) config.n_trials = parseInt(params.get("trials"), 10);
-      setup(stim, { options, config });
+      const report = params.get("check") ? check(stimulus) : null;       // ?check=1: test the set first
+      setup(stimulus, { options, config });
+      if (!document.title) document.title = S.title || S.name;
       buildStart(params);
+      if (report) $("meta").textContent += `\n\nInterface check (${report.combinations} option combinations): `
+        + (report.ok ? "passed." : `${report.problems.length} problem(s):\n- ${report.problems.join("\n- ")}`);
     } catch (e) {
       $("go").textContent = "Could not start";
       $("meta").textContent = String(e.message || e);
@@ -446,8 +493,61 @@ const Task = (() => {
     }
   }
 
+  // ---------- checking a stimulus set against the interface ----------
+  // Task.check(stimulus) -> { ok, problems: [text], combinations }. For every combination of option values (the
+  // first 64) it makes images at the corners, the centre and a random point of the box and checks their size and
+  // range, and that everything to be saved is plain data. Call it after the set's scripts and init() have run.
+  function check(stimulus) {
+    const problems = [], plain = (v, what) => {
+      try { if (v !== undefined) JSON.parse(JSON.stringify(v)); } catch (e) { problems.push(`${what} is not plain data (${e.message})`); }
+    };
+    try { setup(stimulus); } catch (e) { return { ok: false, problems: [String(e.message || e)], combinations: 0 }; }
+    if (typeof stimulus.name !== "string" || typeof stimulus.version !== "string") problems.push("name and version must be strings");
+    if (!Number.isInteger(stimulus.size) || stimulus.size < 1) problems.push("size must be a positive whole number");
+    let combos = [{}];
+    for (const o of stimulus.options || []) {
+      if (!o.id || !Array.isArray(o.choices) || !o.choices.length) { problems.push(`option "${o.id}" needs an id and choices`); continue; }
+      combos = combos.flatMap(cb => o.choices.map(ch => Object.assign({}, cb, { [o.id]: ch[0] })));
+    }
+    combos = combos.slice(0, 64);
+    const seen = new Map(), points = [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0], [2 * rand() - 1, 2 * rand() - 1]];
+    for (const cb of combos) {
+      const tag = Object.keys(cb).length ? ` (options ${JSON.stringify(cb)})` : "";
+      try {
+        setup(stimulus, { options: cb });
+        const cond = condition();
+        if (typeof cond !== "string") problems.push(`condition()${tag} must return a string`);
+        else if (seen.has(cond)) problems.push(`options ${JSON.stringify(cb)} and ${seen.get(cond)} give the same condition "${cond}"`);
+        else seen.set(cond, JSON.stringify(cb));
+        const ax = axes(), bg = background();
+        if (!Array.isArray(ax) || ax.length !== 2) problems.push(`axes${tag} must be two names`);
+        if (bg.length !== 3 || bg.some(v => !(v >= 0 && v <= 1))) problems.push(`background${tag} must be within 0 ... 1`);
+        if (S.info) plain(S.info(OPT), `info()${tag}`);
+        if (S.instructions && typeof S.instructions(OPT) !== "string") problems.push(`instructions()${tag} must return a string`);
+        for (const xy of points) {
+          const at = ` at (${xy.map(v => v.toFixed(2)).join(", ")})${tag}`;
+          const context = S.trial ? S.trial(OPT, RNG) : null;
+          plain(context, `trial()${tag}`);
+          for (const k of [0, 1, 2]) {
+            const im = S.image(xy, k, context, OPT);
+            pixels(im);                                      // throws on a wrong kind or size
+            const v = im.lum || im.rgb || im.uniform;
+            let lo = Infinity, hi = -Infinity, bad = false;
+            for (let i = 0; i < v.length; i++) { const x = v[i]; if (!(x === x)) bad = true; if (x < lo) lo = x; if (x > hi) hi = x; }
+            if (bad) problems.push(`image${at} contains NaN`);
+            else if (lo < -1e-9 || hi > 1 + 1e-9) problems.push(`image${at} is outside 0 ... 1 (${lo.toPrecision(3)} ... ${hi.toPrecision(3)})`);
+            plain(im.log, `image().log${at}`);
+          }
+          if (S.describe) plain(S.describe(xy, OPT), `describe()${at}`);
+        }
+      } catch (e) { problems.push(`${String(e.message || e)}${tag}`); }
+    }
+    const unique = [...new Set(problems)];
+    return { ok: unique.length === 0, problems: unique, combinations: combos.length };
+  }
+
   return {
-    VERSION, boot, setup, condition, axes, startPlacement, planTrial, easyTrial, pixels, encode, aperture, keyPosition,
+    VERSION, start, check, setup, condition, axes, startPlacement, planTrial, easyTrial, pixels, encode, aperture, keyPosition,
     toCSV, trialRecord, records, hasDOM,
     get current() { return current; }, get config() { return C; }, get options() { return OPT; },
     get placement() { return IL; },
