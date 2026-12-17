@@ -153,3 +153,62 @@ def test_csv_flattens_arrays_and_objects():
     csv = js(c, 'Task.toCSV([{ a: 1, xy: [0.5, -1], s: { k: "x,y" }, im: [{ m: 1 }, { m: 2 }] }])')
     head, row = csv.strip().split("\n")
     assert head == "a,xy_1,xy_2,s.k,im_1.m,im_2.m" and row == '1,0.5,-1,"x,y",1,2'
+
+
+# ---- movies: an image with `frames` ----
+MOVIE = TOY.replace("""return { lum: new Float64Array(16).fill((xy[0] + 1) / 2), log: { k } };""",
+                    """const frame = j => ({ lum: new Float64Array(16).fill((xy[0] + 1) / 2 * (1 - j / 10)) });
+    if (window.STILL) return frame(0);
+    return { frames: [0, 1, 2, 3, 4].map(frame), frame_ms: 50, log: { k } };""")
+
+
+def test_a_movie_is_frames_of_images():
+    c = context(stimulus_js=MOVIE, over=dict(config=dict(gamma=1, background=0.5)))
+    c.eval("Task.startPlacement('s1'); var TR = Task.planTrial(true);")
+    assert js(c, "TR.movie") == dict(n_frames=[5, 5, 5], frame_ms=[50, 50, 50])
+    assert js(c, "TR.bytes.map(b => b.length)") == [5, 5, 5] and js(c, "TR.bytes[0][0].length") == 64
+    # every frame's pixel values are those of the frame as a still image
+    for k in range(3):
+        for j in range(5):
+            assert js(c, f"Array.from(TR.bytes[{k}][{j}])") == js(c, f"Array.from(Task.pixels(TR.images[{k}].frames[{j}]))")
+    assert js(c, "TR.bytes[0][0][0] !== TR.bytes[0][4][0] || TR.bytes[1][0][0] !== TR.bytes[1][4][0]")
+    rec = js(c, "Task.trialRecord(TR, 1, 's', '1', { response: 1, rt_ms: 300, response_input: 'ArrowUp', shown_ms: null, "
+                "movie: { frames_shown: 6, frames_skipped: 0 } }, null)")
+    assert rec["movie"] == dict(n_frames=[5, 5, 5], frame_ms=[50, 50, 50], frames_shown=6, frames_skipped=0)
+    assert js(c, "Task.check(window.STIMULUS).problems") == []
+    # a still trial has no movie entry
+    c.eval("window.STILL = true; var TS = Task.planTrial(true);")
+    assert js(c, "TS.movie") is None and js(c, "TS.bytes.map(b => b.length)") == [1, 1, 1]
+    assert "movie" not in js(c, "Task.trialRecord(TS, 1, 's', '1', { response: 1, rt_ms: 300, response_input: 'ArrowUp', shown_ms: null }, null)")
+
+
+def test_fingerprint_covers_every_frame_and_the_frame_rate():
+    c = context(stimulus_js=MOVIE)
+    fp = js(c, "Task.fingerprint()")
+    assert fp["repeatable"] is True
+    c.eval("window.STILL = true;")
+    assert js(c, "Task.fingerprint().fingerprint") != fp["fingerprint"]
+    for change in [("(1 - j / 10)", "(1 - (j === 4 ? 0.41 : j / 10))"), ("frame_ms: 50", "frame_ms: 40"), ("[0, 1, 2, 3, 4]", "[0, 1, 2, 3]")]:
+        assert js(context(stimulus_js=MOVIE.replace(*change)), "Task.fingerprint().fingerprint") != fp["fingerprint"]
+
+
+@pytest.mark.parametrize("change,problem", [
+    (("frames: [0, 1, 2, 3, 4].map(frame)", "frames: []"), "non-empty array"),
+    (("frames: [0, 1, 2, 3, 4].map(frame)", "frames: [frame(0), { lum: new Float64Array(9) }]"), "has 9 values, not 16"),
+    (("frame_ms: 50", "frame_ms: 0"), "frame_ms must be a positive number"),
+    (("(1 - j / 10)", "(1 - j / 10) * (j === 3 ? 1 + 0.01 * Math.random() : 1)"), "different image when called twice"),
+    (("(1 - j / 10)", "(j === 2 ? 3 : 1)"), "outside 0 ... 1"),
+])
+def test_check_reports_a_broken_movie(change, problem):
+    assert change[0] in MOVIE
+    c = context()
+    c.eval(MOVIE.replace(*change))
+    assert any(problem in p for p in js(c, "Task.check(window.STIMULUS).problems"))
+
+
+def test_grey_images_on_a_grey_background_use_the_same_values_as_colour():
+    c = context(stimulus_js=TOY.replace('aperture: "square"', 'aperture: "circle", aperture_edge_px: 2').replace("size: 4", "size: 16"),
+                over=dict(config=dict(background=0.3)))
+    lum = np.linspace(0, 1, 256)
+    grey = js(c, f"Array.from(Task.pixels({{ lum: {json.dumps(lum.tolist())} }}))")
+    assert grey == js(c, f"Array.from(Task.pixels({{ rgb: {json.dumps(np.repeat(lum, 3).tolist())} }}))")

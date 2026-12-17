@@ -38,7 +38,7 @@
 "use strict";
 
 const Task = (() => {
-  const VERSION = "0.1.1";
+  const VERSION = "0.2.0";
   const hasDOM = typeof document !== "undefined" && typeof document.getElementById === "function";
   const $ = id => document.getElementById(id);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -133,7 +133,12 @@ const Task = (() => {
     const t0 = now();
     const context = S.trial ? S.trial(OPT, RNG) : null;
     const images = points.map((xy, k) => S.image(xy, k, context, OPT));
+    // The pixel values of every frame are worked out now, so that showing a movie only copies bytes.
+    const bytes = images.map(im => framesOf(im).map(pixels));
+    const movie = images.some(im => im.frames != null)
+      ? { n_frames: images.map(im => framesOf(im).length), frame_ms: images.map(im => (im.frames ? im.frame_ms || MOVIE_FRAME_MS : null)) } : null;
     return {
+      bytes, movie,
       practice, isCatch, placement: kind, ref: g.ref, probe: g.probe, angle: g.angle, requested: g.requested,
       distance: g.distance, truncated: g.distance < g.requested - 1e-12, odd, context, images, il,
       synth_ms: now() - t0,
@@ -169,9 +174,26 @@ const Task = (() => {
     if (im[kinds[0]].length !== want) throw new Error(`image.${kinds[0]} has ${im[kinds[0]].length} values, not ${want}`);
     return kinds[0];
   }
+  // A movie is an image with `frames`: an array of images of one kind, shown one after another, each for
+  // `frame_ms` (default 1000 / 60), starting again from the first after the last. framesOf() gives the frames of
+  // an image or movie (a still image is one frame).
+  const MOVIE_FRAME_MS = 1000 / 60;
+  function framesOf(im) {
+    if (!im || im.frames == null) return [im];
+    if (!Array.isArray(im.frames) || !im.frames.length) throw new Error("image.frames must be a non-empty array of images");
+    if (im.frame_ms != null && !(im.frame_ms > 0)) throw new Error("image.frame_ms must be a positive number");
+    return im.frames;
+  }
   function pixels(im) {
     const out = new Uint8ClampedArray(4 * N * N), bg = background();
     kindOf(im);
+    if (im.lum && bg[0] === bg[1] && bg[1] === bg[2]) {      // grey on grey: the three channels are equal
+      for (let i = 0; i < N * N; i++) {
+        const v = encode(bg[0] + (AP ? AP[i] : 1) * (im.lum[i] - bg[0]));
+        out[4 * i] = out[4 * i + 1] = out[4 * i + 2] = v; out[4 * i + 3] = 255;
+      }
+      return out;
+    }
     for (let i = 0; i < N * N; i++) {
       const w = AP ? AP[i] : 1;
       for (let c = 0; c < 3; c++) {
@@ -222,10 +244,10 @@ const Task = (() => {
     return canvases;
   }
   let scratch = null;
-  function draw(cv, im) {
+  function draw(cv, im) {                            // im: an image, or its pixels() bytes
     if (!scratch) { scratch = document.createElement("canvas"); scratch.width = scratch.height = N; }
     const sctx = scratch.getContext("2d"), id = sctx.createImageData(N, N);
-    id.data.set(pixels(im));
+    id.data.set(im instanceof Uint8ClampedArray ? im : pixels(im));
     sctx.putImageData(id, 0, 0);
     const ctx = cv.getContext("2d");
     ctx.imageSmoothingEnabled = false;
@@ -328,7 +350,7 @@ const Task = (() => {
       stimulus_ref: S.describe ? S.describe(tr.ref, OPT) : null,
       stimulus_probe: S.describe ? S.describe(tr.probe, OPT) : null,
       context: tr.context, images: tr.images.map(im => (im.log === undefined ? null : im.log)),
-      synth_ms: tr.synth_ms, flags,
+      synth_ms: tr.synth_ms, flags, movie: tr.movie ? Object.assign({}, tr.movie, answer.movie) : undefined,
     };
   }
   function headerRecord(subject, session) {
@@ -380,9 +402,9 @@ const Task = (() => {
       $("progress").textContent = tr.practice ? `practice ${t} / ${nPrac}` : `${t} / ${C.n_trials}`;
       happened.clear();
       if (!fits().ok) happened.add("does_not_fit");
-      tr.images.forEach((im, k) => draw(canvases[k], im));
+      tr.bytes.forEach((b, k) => draw(canvases[k], b[0]));
       if (i === 1) {                                 // once per session: is the display showing what was computed?
-        Object.assign(records[0].display, displayCheck(canvases, tr.images[0]));
+        Object.assign(records[0].display, displayCheck(canvases, framesOf(tr.images[0])[0]));
         const d = records[0].display;
         if (!d.pixel_exact) warn("not_pixel_exact", "The images are not drawn on whole device pixels, so the browser is resampling them.");
         if (d.readback === false) warn("readback_mismatch", `The canvas does not hold the pixel values that were computed `
@@ -393,17 +415,31 @@ const Task = (() => {
       const onset = await nextFrame();              // the frame on which the images appear
       // Limited viewing (view_ms): hide the images on the first frame at least view_ms after onset (to within half
       // a frame), using opacity so that the blank stimuli can still be clicked. The answer can come later.
+      // Movies: on every display frame each canvas shows the movie frame that is due (frame j from j * frame_ms
+      // after onset, to within half a display frame), until the images are hidden or the answer is given.
+      // frames_shown counts the changes of frame, frames_skipped the movie frames that were never shown.
       let offset = null, responded = false;
-      if (C.view_ms != null) {
+      const mv = tr.movie, at = tr.bytes.map(() => 0), play = { frames_shown: 0, frames_skipped: 0 };
+      if (C.view_ms != null || mv) {
+        const half = (frame_ms || 17) / 2;
         const tick = time => {
           if (responded) return;
-          if (time - onset >= C.view_ms - 8) { $("stim").style.opacity = "0"; offset = time; }
-          else onFrame(tick);
+          if (C.view_ms != null && time - onset >= C.view_ms - 8) { $("stim").style.opacity = "0"; offset = time; return; }
+          if (mv) tr.bytes.forEach((b, k) => {
+            if (b.length < 2) return;
+            const j = Math.floor((time - onset + half) / mv.frame_ms[k]);
+            if (j > at[k]) {
+              if (k === 0) { play.frames_shown++; play.frames_skipped += j - at[k] - 1; }
+              at[k] = j; draw(canvases[k], b[j % b.length]);
+            }
+          });
+          onFrame(tick);
         };
         onFrame(tick);
       }
       const answer = await waitResponse(canvases, onset);
       responded = true;
+      if (mv) answer.movie = play;
       answer.shown_ms = offset != null ? offset - onset : null;   // null: answered while the images were visible
       const correct = answer.response === tr.odd;
       const ilAfter = tr.il ? IL.update(tr.il.id, correct, tr.il) : null;
@@ -413,6 +449,12 @@ const Task = (() => {
       const flags = [...happened];
       if (answer.shown_ms != null && answer.shown_ms > C.view_ms + 1.5 * (frame_ms || 17)) flags.push("long_display");
       if (tr.synth_ms > C.blank_ms) flags.push("slow_images");
+      if (mv && play.frames_skipped > 0) flags.push("skipped_frames");
+      if (mv && frame_ms && i === 1) {
+        const r = mv.frame_ms.find(v => v != null) / frame_ms;
+        if (Math.abs(r - Math.round(r)) > 0.08 || r < 0.9) warn("frame_rate_mismatch", `The movies have a frame every `
+          + `${mv.frame_ms.find(v => v != null).toFixed(1)} ms but the display has one every ${frame_ms.toFixed(1)} ms, so the motion is uneven.`);
+      }
       records.push(trialRecord(tr, t, subject, session, answer, ilAfter, flags));
       save();
       $("stim").style.visibility = "hidden";
@@ -464,6 +506,16 @@ const Task = (() => {
   }
   const FINGERPRINT_POINTS = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0.5, -0.25]];
   const values = im => im[kindOf(im)];
+  // Do two lists of frames hold the same values (NaN counted as equal to NaN)?
+  function same(a, b) {
+    if (a.length !== b.length) return false;
+    for (let f = 0; f < a.length; f++) {
+      const u = a[f], v = b[f];
+      if (u.length !== v.length) return false;
+      for (let j = 0; j < u.length; j++) if (u[j] !== v[j] && !(u[j] !== u[j] && v[j] !== v[j])) return false;
+    }
+    return true;
+  }
   // The fingerprint of the stimulus set in the current condition: a hash of the images (linear light, rounded to
   // 16 bits) of six fixed points, with trial contexts from a fixed random stream. It changes if the set's code or
   // data change, and it does not depend on the display settings. Also returns the time per image and whether
@@ -476,14 +528,14 @@ const Task = (() => {
     add16(N / 65535);
     FINGERPRINT_POINTS.forEach((xy, i) => {
       const context = S.trial ? S.trial(OPT, rng) : null;
-      const t0 = now(), im = S.image(xy, i % 3, context, OPT), v = values(im);
+      const t0 = now(), im = S.image(xy, i % 3, context, OPT), fr = framesOf(im).map(values);
       ms += now() - t0;
-      add(v.length === 3 ? 1 : v.length === N * N ? 2 : 3);
-      for (let j = 0; j < v.length; j++) add16(v[j]);
-      if (i === 0) {
-        const again = values(S.image(xy, i % 3, context, OPT));
-        for (let j = 0; j < v.length && repeatable; j++) if (again[j] !== v[j] && !(again[j] !== again[j] && v[j] !== v[j])) repeatable = false;
+      if (im.frames) { add(4); add16(fr.length / 65535); add16((im.frame_ms || MOVIE_FRAME_MS) / 1000); }
+      for (const v of fr) {
+        add(v.length === 3 ? 1 : v.length === N * N ? 2 : 3);
+        for (let j = 0; j < v.length; j++) add16(v[j]);
       }
+      if (i === 0 && !same(fr, framesOf(S.image(xy, i % 3, context, OPT)).map(values))) repeatable = false;
     });
     if (S.background) background().forEach(add16);
     const hex = h => h.toString(16).padStart(8, "0");
@@ -750,14 +802,12 @@ const Task = (() => {
           plain(context, `trial()${tag}`);
           for (const k of [0, 1, 2]) {
             const im = S.image(xy, k, context, OPT);
-            pixels(im);                                      // throws on a wrong kind or size
-            const v = im.lum || im.rgb || im.uniform, again = values(S.image(xy, k, context, OPT));
-            for (let i = 0; i < v.length; i++) if (again[i] !== v[i] && !(again[i] !== again[i] && v[i] !== v[i])) {
+            const fr = framesOf(im).map(f => { pixels(f); return values(f); });   // throws on a wrong kind or size
+            if (!same(fr, framesOf(S.image(xy, k, context, OPT)).map(values)))
               problems.push(`image()${tag} gives a different image when called twice with the same arguments: `
-                          + "randomness must come from trial(), so that trials can be reproduced"); break;
-            }
+                          + "randomness must come from trial(), so that trials can be reproduced");
             let lo = Infinity, hi = -Infinity, bad = false;
-            for (let i = 0; i < v.length; i++) { const x = v[i]; if (!(x === x)) bad = true; if (x < lo) lo = x; if (x > hi) hi = x; }
+            for (const v of fr) for (let i = 0; i < v.length; i++) { const x = v[i]; if (!(x === x)) bad = true; if (x < lo) lo = x; if (x > hi) hi = x; }
             if (bad) problems.push(`image${at} contains NaN`);
             else if (lo < -1e-9 || hi > 1 + 1e-9) problems.push(`image${at} is outside 0 ... 1 (${lo.toPrecision(3)} ... ${hi.toPrecision(3)})`);
             plain(im.log, `image().log${at}`);
@@ -771,7 +821,7 @@ const Task = (() => {
   }
 
   return {
-    VERSION, start, check, setup, condition, axes, startPlacement, planTrial, easyTrial, pixels, encode, aperture, keyPosition,
+    VERSION, start, check, setup, condition, axes, startPlacement, planTrial, easyTrial, pixels, framesOf, encode, aperture, keyPosition,
     toCSV, trialRecord, records, hasDOM, fingerprint, startChecks, measureFrames,
     get current() { return current; }, get config() { return C; }, get options() { return OPT; },
     get placement() { return IL; },

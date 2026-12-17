@@ -17,9 +17,9 @@ In a new repository, create two files. `index.html`:
 <!doctype html>
 <meta charset="utf-8">
 <title>My experiment</title>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.1.1/core/config.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.1.1/core/placement.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.1.1/core/task.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.2.0/core/config.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.2.0/core/placement.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.2.0/core/task.js"></script>
 <script src="stimulus.js"></script>
 <script>Task.start(window.STIMULUS);</script>
 ```
@@ -30,7 +30,7 @@ colour discs in a plane of CIELAB, about 40 lines; an example, **not** a calibra
 Open `index.html` in Chrome: no server or installation is needed, only an internet connection to fetch the core.
 Hosting the repository with GitHub Pages gives a link to send to observers.
 
-`@v0.1.1` pins the core: the experiment keeps running the same code until you change that number, and every data
+`@v0.2.0` pins the core: the experiment keeps running the same code until you change that number, and every data
 file records the core version it was collected with. To work without a connection, download the three files and
 load them from your own folder instead.
 
@@ -58,6 +58,14 @@ The stimulus space is always the box [-1, 1]², and the set decides what the two
 The core applies the circular aperture, blends into the background, and converts linear light to pixel values
 (`gamma: 2.2`, `"srgb"`, or `1` for a linearized display). A set that needs a calibrated display should do its
 own conversion to linear display RGB in `image`.
+
+**Movies.** `image` may return a movie instead of a still image: `{ frames: [image, image, …], frame_ms }`,
+where each frame is an image as above and `frame_ms` is how long each is shown (default 1000/60). The movie
+starts with the trial's images, restarts from its first frame after its last, and stops when the images are
+hidden (`view_ms`) or the answer is given. On each display frame the core shows the movie frame that is due, so
+a movie plays at its own speed on any display, but it is only smooth when `frame_ms` is a whole number of
+display frames. Every frame's pixel values are worked out before the trial starts, so a movie costs memory
+(4·size² bytes per frame per image) and time between trials.
 
 `image()` must be repeatable: called twice with the same arguments it must give the same image. Any randomness
 belongs in `trial()`, whose result is saved, so that every trial can be reproduced from the data file.
@@ -116,6 +124,10 @@ config only warns.) Pool sessions only if their fingerprints agree.
 | `resized`, `does_not_fit` | the window was resized, or is too small for the images |
 | `long_display` | the images stayed up more than 1.5 frames longer than `view_ms` |
 | `slow_images` | this trial's images took longer to make than the gap between trials |
+| `skipped_frames` | movies only: at least one movie frame was never shown (the display was late or slower than the movie) |
+
+For movies, a `frame_rate_mismatch` warning is saved once if the movie's `frame_ms` is not a whole number of
+display frames.
 
 Window events are also saved as `event` lines, and other problems (for example the backup failing part-way) as
 `warning` lines. The last line of the file, `session_end`, counts the flagged trials and lists the warnings.
@@ -152,7 +164,8 @@ summary and a `session_end` line.
 - **Trial (`type: "trial"`):** `ref_xy`, `probe_xy`, `odd_position`, `response`, `correct`, `rt_ms` (from image
   onset), `shown_ms`, `response_input`, `practice`, `is_catch`, `placement`, `distance`, `truncated`, the
   reference's placement history (`ref_id`, `ref_trial`, `ref_start`, `ref_status_after`), `flags`, and the
-  set's own records: `stimulus_ref`, `stimulus_probe`, `context` and `images`.
+  set's own records: `stimulus_ref`, `stimulus_probe`, `context` and `images`. Movie trials also have `movie`: each image's `n_frames` and `frame_ms`, and
+  `frames_shown` and `frames_skipped` (changes of frame on the screen, and movie frames never shown).
 
 For a model fit, the inputs are `ref_xy`, `probe_xy` and `correct` of the non-practice trials of one condition.
 Pool sessions only when the header's stimulus name, version, `condition` and fingerprint all agree. Analysis and model

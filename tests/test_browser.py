@@ -66,7 +66,9 @@ const tick = setInterval(() => {
     const kind = DID.length % 4, late = kind === 1 || kind === 3, waited = performance.now() - shown;
     if (waited < (late ? 1300 : 200)) return;
     const pos = kind < 2 ? Task.current.odd : kind === 2 ? 1 : 3, click = kind === 1 || kind === 3;
-    DID.push({ pos, input: click ? "click" : KEY[pos], late, odd: Task.current.odd, opacity: stim.style.opacity });
+    const top = document.querySelector('#stim canvas[data-position="1"]');
+    DID.push({ pos, input: click ? "click" : KEY[pos], late, odd: Task.current.odd, opacity: stim.style.opacity,
+               pixel: top.getContext("2d").getImageData(top.width / 2, top.height / 2, 1, 1).data[0] });
     shown = null;
     if (click) document.querySelector(`#stim canvas[data-position="${pos}"]`).click();
     else window.dispatchEvent(new KeyboardEvent("keydown", { code: KEY[pos] }));
@@ -106,6 +108,21 @@ window.STIMULUS = {
 }
 
 
+# A third experiment, with movies: 12 frames, 50 ms each, whose grey level counts the frame (0, 20, 40, ... of 255).
+MOVIE_SET = {
+    "index.html": PAGE,
+    "stimulus.js": """
+window.STIMULUS = {
+  name: "movie-tmp", version: "movie-1", size: 16,
+  config: { gamma: 1, background: 0, aperture: "square" },
+  image(xy, k) {
+    const frame = j => ({ lum: new Float64Array(256).fill(20 * j / 255) });
+    return { frames: Array.from({ length: 12 }, (_, j) => frame(j)), frame_ms: 50, log: { x: xy[0] } };
+  },
+};
+""",
+}
+
 START = "<script>Task.start(window.STIMULUS);</script>"
 
 
@@ -115,11 +132,14 @@ def site(tmp_path_factory):
     observer in place of the plain Task.start()."""
     probe = os.path.join(ROOT, "probe-tmp")
     os.makedirs(probe, exist_ok=True)
-    for name, text in PROBE_SET.items():
-        with open(os.path.join(probe, name), "w") as f:
-            f.write(text)
+    movie = os.path.join(ROOT, "movie-tmp")
+    os.makedirs(movie, exist_ok=True)
+    for folder, files in ((probe, PROBE_SET), (movie, MOVIE_SET)):
+        for name, text in files.items():
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(text)
     robots = []
-    for folder in ("example", "probe-tmp"):
+    for folder in ("example", "probe-tmp", "movie-tmp"):
         page = open(os.path.join(ROOT, folder, "index.html")).read()
         assert page.count(START) == 1
         robots.append(os.path.join(ROOT, folder, "_robot.html"))
@@ -132,6 +152,7 @@ def site(tmp_path_factory):
     srv.shutdown()
     os.remove(robots[0])
     shutil.rmtree(probe)
+    shutil.rmtree(movie)
 
 
 def dom(site, query, page="example/_robot.html"):
@@ -215,6 +236,22 @@ def test_session_of_a_second_experiment(site):
         assert [im["seed"] for im in t["images"]] == [t["context"]["seed"]] * 3 and [im["k"] for im in t["images"]] == [0, 1, 2]
         odd = t["odd_position"] - 1
         assert t["images"][odd]["x"] == t["probe_xy"][0] and t["images"][(odd + 1) % 3]["x"] == t["ref_xy"][0]
+
+
+def test_movie_session(site):
+    """Movies play: the canvas shows a later frame when the answer comes, the frames shown are counted, and the
+    movie stops when the images are hidden."""
+    out = session(site, "?trials=6", folder="movie-tmp")
+    head, trials = check(out, 6)
+    for t, d in zip(trials, out["did"]):
+        m = t["movie"]
+        assert m["n_frames"] == [12, 12, 12] and m["frame_ms"] == [50, 50, 50]
+        assert d["pixel"] % 20 == 0 and d["pixel"] <= 220                 # the canvas holds one of the frames
+        if d["late"]:                    # 1000 ms of 50 ms frames, hidden before the 20th change; the movie has looped
+            assert 15 <= m["frames_shown"] + m["frames_skipped"] <= 20
+        else:                            # answered after 200 to 300 ms: frame 3 to 7 was on the screen
+            assert 60 <= d["pixel"] <= 140 and 3 <= m["frames_shown"] + m["frames_skipped"] <= 7
+    assert all("movie" not in t for t in check(session(site, "?trials=2"), 2)[1])     # still images: no movie entry
 
 
 def test_an_unknown_option_value_is_reported(site):
