@@ -31,6 +31,14 @@ window.CORE_CONFIG = {
   gamma_match_levels: [0.5, 0.5, 0.5, 0.25, 0.75],
   gamma_match_reuse_hours: 12,   // a check made in this browser on this screen within this time is reused; 0: never
 
+  // ---- display check: the screen's size, measured with a bank card ----
+  // Before the session the observer holds a credit, bank or ID card (85.60 x 53.98 mm) against the screen and
+  // makes a rectangle the same size, twice. false: no check. "log": pixels per millimetre, and the size of an
+  // image in millimetres, are saved in the session header; nothing on the screen changes.
+  card_match: false,
+  card_match_settings: 2,
+  card_match_reuse_days: 30,     // a check made in this browser on this screen within this time is reused; 0: never
+
   // ---- session ----
   n_trials: 400,
   break_every: 100,

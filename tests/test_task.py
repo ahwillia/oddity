@@ -224,3 +224,11 @@ def test_gamma_from_brightness_matches():
     assert not js(c, "Task.gammaSummary([{level: 0.5, value: 250}, {level: 0.5, value: 250}])")["valid"]
     assert not js(c, "Task.gammaSummary([{level: 0.5, value: 186}, {level: 0.5, value: 254}])")["valid"]
     assert js(c, "[Task.gammaLines(0.5, 180), Task.gammaLines(0.25, 180), Task.gammaLines(0.75, 180)]") == [[0, 255], [0, 180], [180, 255]]
+
+
+def test_screen_size_from_card_matches():
+    c = toy()
+    r = js(c, "Task.cardSummary([428, 428], 2)")                       # 85.6 mm drawn 428 CSS px wide
+    assert r["css_px_per_mm"] == 5 and r["device_px_per_mm"] == 10 and r["spread_percent"] == 0 and r["valid"]
+    assert not js(c, "Task.cardSummary([428, 450], 2)")["valid"]       # the two settings differ by 5%
+    assert not js(c, "Task.cardSummary([150, 150], 1)")["valid"]       # 1.75 px per mm is not a plausible screen

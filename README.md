@@ -17,9 +17,9 @@ In a new repository, create two files. `index.html`:
 <!doctype html>
 <meta charset="utf-8">
 <title>My experiment</title>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.1/core/config.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.1/core/placement.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.1/core/task.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.4.0/core/config.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.4.0/core/placement.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.4.0/core/task.js"></script>
 <script src="stimulus.js"></script>
 <script>Task.start(window.STIMULUS);</script>
 ```
@@ -30,7 +30,7 @@ colour discs in a plane of CIELAB, about 40 lines; an example, **not** a calibra
 Open `index.html` in Chrome: no server or installation is needed, only an internet connection to fetch the core.
 Hosting the repository with GitHub Pages gives a link to send to observers.
 
-`@v0.3.1` pins the core: the experiment keeps running the same code until you change that number, and every data
+`@v0.4.0` pins the core: the experiment keeps running the same code until you change that number, and every data
 file records the core version it was collected with. To work without a connection, download the three files and
 load them from your own folder instead.
 
@@ -78,7 +78,7 @@ index.html?lightness=60&trials=200&subject=ab&session=2&lock=1
 
 Any of the set's option ids (here `lightness`) presets that menu; `trials`, `subject` and `session` fill those
 fields; `lock=1` hides the condition menus, for links sent to observers. `gamma_match=log`, `apply` or `off`
-sets the display check described below.
+and `card_match=log` or `off` set the display checks described below.
 
 ## Running a session
 
@@ -159,6 +159,22 @@ The check measures the whole path from pixel value to light as the stimuli use i
 three levels, and only as well as the observer can match. It does not measure the display's maximum luminance,
 its colours or the room's lighting.
 
+**Measuring the screen's size.** With `card_match: "log"` in the set's `config` (or `?card_match=log` in the
+address), a session starts with a screen size check, before the gamma check if both are on. The observer holds a
+credit, bank or ID card (85.60 × 53.98 mm) against the screen and makes a rectangle the same size, twice.
+
+- **Result:** saved in the header as `card_match`: each setting, `css_px_per_mm`, `device_px_per_mm`, how far
+  apart the settings were (`spread_percent`), the screen's size in millimetres (`screen_mm`), the width of one
+  image in millimetres (`image_mm`), and `valid` (settings within 3% of each other, and 2 to 10 CSS pixels per
+  millimetre).
+- **Reuse:** a check made in the same browser on the same screen within `card_match_reuse_days` (30) is reused,
+  carried over in device pixels so that a change of browser zoom does not matter. The start screen has a button
+  to repeat it.
+- **Nothing on the screen changes:** the images are still drawn at a whole number of device pixels per image
+  pixel. The check only records how large that is.
+
+The check gives sizes on the screen. Visual angle also needs the viewing distance, which is not measured.
+
 **Checking a new stimulus set.** Add `?check=1` to the page address. For every combination of options the core
 makes images at the corners and centre of the box and reports wrong sizes, values outside 0 … 1, images that
 aren't repeatable, slow images, and anything to be saved that isn't plain data. It also lists the fingerprints,
@@ -183,7 +199,7 @@ summary and a `session_end` line.
 
 - **Header (`type: "session"`):** subject, session, `stimulus` (name, version, axes, size, info), `options`,
   `condition`, the full `config`, the background, the core version, the placement seed and start, `checks`
-  (the fingerprint and the start-screen warnings), `display`, `gamma_match` (if the display check is on), and
+  (the fingerprint and the start-screen warnings), `display`, `gamma_match` and `card_match` (if those checks are on), and
   browser and screen details.
 - **Trial (`type: "trial"`):** `ref_xy`, `probe_xy`, `odd_position`, `response`, `correct`, `rt_ms` (from image
   onset), `shown_ms`, `response_input`, `practice`, `is_catch`, `placement`, `distance`, `truncated`, the

@@ -34,7 +34,7 @@ if (ROBOT === "nostorage") Storage.prototype.setItem = () => { throw new Error("
 window.onerror = m => { const p = document.createElement("pre"); p.id = "ERR"; p.textContent = m; document.body.appendChild(p); };
 window.addEventListener("unhandledrejection", e => window.onerror(String(e.reason && e.reason.message || e.reason)));
 Task.start(window.STIMULUS);
-const DID = [], GM = []; let shown = null, started = false;
+const DID = [], GM = [], CM = []; let shown = null, started = false;
 const on = id => document.getElementById(id).classList.contains("on");
 const KEY = { 1: "ArrowUp", 2: "ArrowLeft", 3: "ArrowRight" };
 const tick = setInterval(() => {
@@ -42,6 +42,14 @@ const tick = setInterval(() => {
   if (!go) return;                              // the screens are not built yet
   if (!started) {
     if (!go.disabled) { started = true; document.getElementById("subject").value = "robot"; go.click(); }
+    return;
+  }
+  if (on("card")) {                             // the screen size check, on a screen with 4.5 CSS pixels per mm
+    const s = document.getElementById("cm-slider"), r = document.getElementById("cm-rect");
+    s.value = 85.6 * 4.5; s.dispatchEvent(new Event("input"));
+    const b = r.getBoundingClientRect();
+    CM.push({ set: +s.value, width: b.width, height: b.height });
+    document.getElementById("cm-ok").click();
     return;
   }
   if (on("gamma")) {                            // the display check, on a display whose gamma is 1.8
@@ -60,7 +68,7 @@ const tick = setInterval(() => {
   if (on("pause") && finished) {
     clearInterval(tick);
     const pre = document.createElement("pre"); pre.id = "RESULT";
-    pre.textContent = JSON.stringify({ did: DID, gm: GM, records: Task.records, stored: Object.keys(localStorage),
+    pre.textContent = JSON.stringify({ did: DID, gm: GM, cm: CM, records: Task.records, stored: Object.keys(localStorage),
                                        background: getComputedStyle(document.body).backgroundColor,
                                        end_text: document.getElementById("pause-text").textContent,
                                        radius: [...document.querySelectorAll("#stim canvas")].map(c => c.style.borderRadius) });
@@ -338,3 +346,21 @@ def test_display_check_can_set_the_gamma(site):
     head = out["records"][0]
     assert head["gamma_match"]["applied"] and head["config"]["gamma"] == head["gamma_match"]["gamma"]
     assert abs(head["config"]["gamma"] - 1.8) < 0.03 and head["gamma_match"]["nominal_gamma"] == "srgb"
+
+
+def test_screen_size_check(site):
+    """A scripted observer whose screen has 4.5 CSS pixels per millimetre matches the rectangle to a card."""
+    out = session(site, "?trials=3&card_match=log&gamma_match=log")           # both checks, the size check first
+    check(out, 3)
+    head = out["records"][0]
+    cm, dpr = head["card_match"], head["device_pixel_ratio"]
+    assert cm["mode"] == "log" and not cm["reused"] and cm["valid"] and len(cm["settings"]) == 2
+    assert abs(cm["css_px_per_mm"] - 4.5) < 0.01 and abs(cm["device_px_per_mm"] - 4.5 * dpr) < 0.01 and cm["spread_percent"] == 0
+    size = head["stimulus"]["size"] * head["config"]["display_scale"]         # an image, in device pixels
+    assert abs(cm["image_mm"] - size / (4.5 * dpr)) < 0.05
+    assert cm["screen_mm"] == [round(v / cm["css_px_per_mm"]) for v in head["screen"]]
+    for c in out["cm"][:2]:                                                    # the rectangle had the card's shape
+        assert c["width"] == c["set"] == 385 and abs(c["width"] / c["height"] - 85.60 / 53.98) < 0.002
+    assert head["gamma_match"]["valid"] and len(out["gm"]) >= 5
+    assert any(k.startswith("oddity-card:") for k in out["stored"])
+    assert not [r for r in out["records"] if r["type"] == "warning" and r["code"].startswith(("card_match", "gamma_match"))]

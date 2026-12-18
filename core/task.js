@@ -38,7 +38,7 @@
 "use strict";
 
 const Task = (() => {
-  const VERSION = "0.3.1";
+  const VERSION = "0.4.0";
   const hasDOM = typeof document !== "undefined" && typeof document.getElementById === "function";
   const $ = id => document.getElementById(id);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -364,7 +364,7 @@ const Task = (() => {
   }
 
   // ---------- main loop ----------
-  async function run(subject, session, gm = null) {
+  async function run(subject, session, gm = null, size = null) {
     storageKey = `oddity:${S.name}:${subject}:${session}:${Date.now()}`;
     records.length = 0; warned.clear(); storageOK = true; finished = false; downloaded = false; trialNow = null;
     // The display check: in "apply" mode a consistent result replaces the nominal gamma for this session's images.
@@ -374,9 +374,12 @@ const Task = (() => {
     }
     records.push(headerRecord(subject, session));
     if (gm) records[0].gamma_match = gm;
+    if (size) records[0].card_match = size;
     for (const w of records[0].checks.warnings) warned.add(w.code);     // already in the header: not repeated below
     if (gm && !gm.valid) warn("gamma_match_inconsistent", `The display check gave gamma ${gm.gamma} (spread ${gm.spread}), which is `
       + "implausible or inconsistent between settings" + (C.gamma_match === "apply" ? `, so the nominal gamma ${C.gamma} was used.` : "."));
+    if (size && !size.valid) warn("card_match_inconsistent", `The screen size check gave ${size.css_px_per_mm} pixels per mm `
+      + `(settings ${size.spread_percent}% apart), which is implausible or inconsistent between settings.`);
     if (gm && !gm.pixel_exact) warn("gamma_match_not_pixel_exact", "The display check's lines were not drawn on whole device pixels "
       + "(browser zoom or display scaling), so its result is unreliable.");
     records[0].placement = startPlacement(subject);
@@ -720,6 +723,69 @@ const Task = (() => {
     });
   }
 
+  // ---------- display check: the screen's size, by matching a rectangle to a bank card ----------
+  const CARD_MM = [85.60, 53.98];                             // ISO/IEC 7810 ID-1: credit, bank and most ID cards
+  // widths: the rectangle's width (CSS px) at each setting. valid: the settings agree to 3% and the result is a
+  // plausible screen (2 to 10 CSS px per mm).
+  function cardSummary(widths, dpr = 1) {
+    const w = widths.reduce((p, q) => p + q, 0) / widths.length, per = w / CARD_MM[0];
+    const spread = widths.length > 1 ? 100 * (Math.max(...widths) - Math.min(...widths)) / w : null;
+    return { width_css_px: round3(w), css_px_per_mm: round3(per), device_px_per_mm: round3(per * dpr), spread_percent: round3(spread),
+             valid: per >= 2 && per <= 10 && (spread == null || spread <= 3) };
+  }
+  const cardKey = () => `oddity-card:${screen.width}x${screen.height}`;
+  function storedCard() {
+    try {
+      const old = JSON.parse(localStorage.getItem(cardKey()));
+      if (old && C.card_match_reuse_days > 0 && Date.now() - Date.parse(old.time) < C.card_match_reuse_days * 8.64e7) return old;
+    } catch (e) { /* no storage, or nothing stored */ }
+    return null;
+  }
+  // What a card check says about this session's display: the browser's zoom changes CSS pixels but not device
+  // pixels, so a reused check is carried over in device pixels per millimetre.
+  function cardResult(r, reused) {
+    const dpr = window.devicePixelRatio || 1, css = r.device_px_per_mm / dpr;
+    return Object.assign({}, r, { reused, mode: C.card_match, css_px_per_mm: round3(css), device_pixel_ratio: dpr,
+      screen_mm: [Math.round(screen.width / css), Math.round(screen.height / css)],
+      image_mm: round3(N * C.display_scale / r.device_px_per_mm) });
+  }
+  function cardMatch() {
+    const old = storedCard();
+    if (old) return Promise.resolve(cardResult(old, true));
+    return new Promise(resolve => {
+      const n = C.card_match_settings, settings = [], rect = $("cm-rect"), slider = $("cm-slider"), dpr = window.devicePixelRatio || 1;
+      let i = 0, first = 0, t0 = 0;
+      const paint = () => { const w = +slider.value; rect.style.width = `${w}px`; rect.style.height = `${w * CARD_MM[1] / CARD_MM[0]}px`; };
+      const next = () => {
+        first = 240 + randint(240); slider.value = first; t0 = now();
+        $("cm-count").textContent = `${i + 1} of ${n}`;
+        paint();
+      };
+      const done = () => {
+        if (i >= n) return;                                   // a second click after the last setting
+        settings.push({ start: first, width_css_px: +slider.value, ms: Math.round(now() - t0) });
+        if (++i < n) return next();
+        window.removeEventListener("keydown", onKey, true);
+        $("cm-ok").onclick = null; slider.oninput = null;
+        const result = Object.assign({ time: new Date().toISOString(), settings, card_mm: CARD_MM, measured_at_device_pixel_ratio: dpr,
+                                       visual_viewport_scale: window.visualViewport ? window.visualViewport.scale : 1,
+                                       screen_css_px: [screen.width, screen.height] },
+                                     cardSummary(settings.map(s => s.width_css_px), dpr));
+        try { localStorage.setItem(cardKey(), JSON.stringify(result)); } catch (e) { /* not kept for later sessions */ }
+        resolve(cardResult(result, false));
+      };
+      const onKey = e => {
+        const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.code];
+        if (step) { e.preventDefault(); slider.value = +slider.value + step * (e.shiftKey ? 10 : 0.5); paint(); }
+        else if (e.code === "Enter" || e.code === "NumpadEnter") { e.preventDefault(); done(); }
+      };
+      slider.oninput = paint; $("cm-ok").onclick = done;
+      window.addEventListener("keydown", onKey, true);
+      show("card");
+      next();
+    });
+  }
+
   // ---------- start screen ----------
   function refreshStart() {
     $("title").textContent = S.title || S.name;
@@ -731,7 +797,12 @@ const Task = (() => {
     const checks = startChecks();
     $("meta").textContent = `${S.name} (${S.version}) · condition: ${condition()} · ${C.n_trials} trials · ${N}px images × `
       + `${C.display_scale} device px · view ${C.view_ms} ms · gamma ${C.gamma} · core ${VERSION} · fingerprint ${checks.fingerprint}`
-      + (checks.fingerprint_expected ? " (as expected)" : "") + (C.gamma_match ? ` · display check: ${C.gamma_match}` : "") + extraMeta;
+      + (checks.fingerprint_expected ? " (as expected)" : "") + (C.gamma_match ? ` · display check: ${C.gamma_match}` : "")
+      + (C.card_match ? ` · size check: ${C.card_match}` : "") + extraMeta;
+    const size = C.card_match ? storedCard() : null;
+    $("cm-status").style.display = size ? "" : "none";
+    if (size) $("cm-text").textContent = `Screen size check made ${Math.round((Date.now() - Date.parse(size.time)) / 8.64e7)} days ago `
+      + `(${size.device_px_per_mm} device pixels per mm${size.valid ? "" : ", not consistent"}) will be reused. `;
     const kept = C.gamma_match ? storedGamma() : null;
     $("gm-status").style.display = kept ? "" : "none";
     if (kept) $("gm-text").textContent = `Display check made ${Math.round((Date.now() - Date.parse(kept.time)) / 6e4)} min ago `
@@ -771,6 +842,7 @@ const Task = (() => {
     for (const b of document.querySelectorAll(".dl-jsonl")) b.onclick = downloadJSONL;
     for (const b of document.querySelectorAll(".dl-csv")) b.onclick = downloadCSV;
     $("gm-redo").onclick = () => { try { localStorage.removeItem(gammaKey()); } catch (e) { /* nothing kept */ } refreshStart(); };
+    $("cm-redo").onclick = () => { try { localStorage.removeItem(cardKey()); } catch (e) { /* nothing kept */ } refreshStart(); };
     ready = true; $("go").textContent = "Start";
     refreshStart();
     window.addEventListener("resize", () => { if ($("start").classList.contains("on")) refreshStart(); });
@@ -782,7 +854,8 @@ const Task = (() => {
       const subject = $("subject").value.trim(), session = $("session").value.trim();
       if (!subject) { $("subject").focus(); return; }
       if (startChecks().warnings.some(w => w.blocks)) { refreshStart(); return; }
-      run(subject, session, C.gamma_match ? await gammaMatch() : null);
+      const size = C.card_match ? await cardMatch() : null;
+      run(subject, session, C.gamma_match ? await gammaMatch() : null, size);
     };
   }
 
@@ -808,6 +881,10 @@ const Task = (() => {
   #arena { position: absolute; }
   #stim { position: absolute; inset: 0; }
   #stim canvas { position: absolute; display: block; image-rendering: pixelated; cursor: pointer; }
+  #cm-box { position: relative; flex: none; width: min(760px, 92vw); height: 450px; margin: auto auto 24px; }
+  #cm-rect { position: absolute; left: 0; bottom: 0; box-sizing: border-box; border: 2px solid #111; border-radius: 3.7% / 5.9%;
+             background: #e9e9e9; }
+  #cm-panel { margin: 0 auto auto; }
   #gm-bg { position: fixed; left: 0; top: 0; image-rendering: pixelated; }
   #gm-canvas { position: relative; display: block; flex: none; margin: auto auto 60px; image-rendering: pixelated; }
   #gm-panel { position: relative; margin: 0 auto auto; background: #f2f2f2; }
@@ -831,10 +908,22 @@ const Task = (() => {
       <legend class="small">Condition (saved with the data)</legend>
     </fieldset>
     <div id="warnings" style="display:none"></div>
+    <p class="small" id="cm-status" style="display:none"><span id="cm-text"></span><button id="cm-redo" style="margin:0; padding:1px 8px">Repeat it</button></p>
     <p class="small" id="gm-status" style="display:none"><span id="gm-text"></span><button id="gm-redo" style="margin:0; padding:1px 8px">Repeat it</button></p>
     <button id="go" disabled>Loading…</button>
     <p class="small" id="meta"></p>
   </div></div>
+  <div id="card" class="screen">
+    <div id="cm-box"><div id="cm-rect"></div></div>
+    <div class="panel" id="cm-panel">
+      <h3 style="margin-top:0">Screen size check <span class="small" id="cm-count"></span></h3>
+      <p>Hold a credit card, bank card or ID card flat against the screen, with its bottom left corner on the bottom
+         left corner of the rectangle above. Make the <b>rectangle exactly the size of the card</b>: drag the slider or
+         press the up and down arrow keys (hold Shift for larger steps). Press Enter or the button when it is.</p>
+      <input id="cm-slider" type="range" min="150" max="700" step="0.5" style="width:100%; padding:0">
+      <button id="cm-ok">Same size</button>
+    </div>
+  </div>
   <div id="gamma" class="screen">
     <canvas id="gm-bg"></canvas>
     <canvas id="gm-canvas"></canvas>
@@ -864,7 +953,7 @@ const Task = (() => {
 
   // Task.start(stimulus[, { config, options }]): build the screens, load the set's files and show the start screen.
   // The page address can preset things: ?<option id>=<value>&trials=N&subject=...&session=...&lock=1&check=1
-  // and &gamma_match=log|apply|off
+  // and &gamma_match=log|apply|off, &card_match=log|off
   async function start(stimulus, over = {}) {
     if (!document.body) await new Promise(r => document.addEventListener("DOMContentLoaded", r, { once: true }));
     mount();
@@ -879,6 +968,8 @@ const Task = (() => {
       const gmParam = params.get("gamma_match");
       if (gmParam === "log" || gmParam === "apply") config.gamma_match = gmParam;
       if (gmParam === "off") config.gamma_match = false;
+      if (params.get("card_match") === "log") config.card_match = "log";
+      if (params.get("card_match") === "off") config.card_match = false;
       const report = params.get("check") ? check(stimulus) : null;       // ?check=1: test the set first
       setup(stimulus, { options, config });
       if (!document.title) document.title = S.title || S.name;
@@ -959,7 +1050,7 @@ const Task = (() => {
 
   return {
     VERSION, start, check, setup, condition, axes, startPlacement, planTrial, easyTrial, pixels, framesOf, encode, aperture, keyPosition,
-    toCSV, trialRecord, records, hasDOM, fingerprint, startChecks, measureFrames, gammaSummary, gammaLines,
+    toCSV, trialRecord, records, hasDOM, fingerprint, startChecks, measureFrames, gammaSummary, gammaLines, cardSummary,
     get current() { return current; }, get config() { return C; }, get options() { return OPT; },
     get placement() { return IL; },
   };
