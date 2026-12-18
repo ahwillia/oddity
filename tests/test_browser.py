@@ -47,9 +47,11 @@ const tick = setInterval(() => {
   if (on("gamma")) {                            // the display check, on a display whose gamma is 1.8
     const g = document.getElementById("gamma").dataset, u = v => (v / 255) ** 1.8, s = document.getElementById("gm-slider");
     s.value = Math.round(255 * ((u(+g.low) + u(+g.high)) / 2) ** (1 / 1.8)); s.dispatchEvent(new Event("input"));
-    const cv = document.getElementById("gm-canvas"), px = (x, y) => cv.getContext("2d").getImageData(x, y, 1, 1).data[0];
-    GM.push({ low: +g.low, high: +g.high, set: +s.value, rows: [px(0, 0), px(0, 1), px(3, 2), px(3, 3)], centre: px(cv.width / 2, cv.height / 2),
-              size: cv.width, css: cv.getBoundingClientRect().width });
+    const cv = document.getElementById("gm-canvas"), bg = document.getElementById("gm-bg");
+    const px = (c, x, y) => c.getContext("2d").getImageData(x, y, 1, 1).data[0];
+    GM.push({ low: +g.low, high: +g.high, set: +s.value, centre: px(cv, cv.width / 2, cv.height / 2), corner: px(cv, 0, 0),
+              rows: [px(bg, 0, 0), px(bg, 0, 1), px(bg, 3, 2), px(bg, bg.width - 1, bg.height - 1 - (bg.height - 1) % 2 + 1 - 1)],
+              size: cv.width, css: cv.getBoundingClientRect().width, surround: [bg.width, bg.height], inner: [innerWidth, innerHeight] });
     document.getElementById("gm-ok").click();
     return;
   }
@@ -323,8 +325,9 @@ def test_display_check_measures_gamma(site):
     half = gm["settings"][0]["value"]
     assert [(s["low"], s["high"]) for s in gm["settings"]] == [(0, 255)] * 3 + [(0, half), (half, 255)]
     for g, s in zip(out["gm"], gm["settings"]):                                         # the patch that was shown
-        assert g["rows"] == [s["high"], s["low"], s["high"], s["low"]] and g["centre"] == s["value"] == g["set"]
-        assert g["size"] % 4 == 0 and g["css"] * head["device_pixel_ratio"] == g["size"]
+        assert g["rows"] == [s["high"], s["low"], s["high"], s["high"]] and g["centre"] == g["corner"] == s["value"] == g["set"]
+        assert g["css"] * head["device_pixel_ratio"] == g["size"] == gm["patch_device_px"]
+        assert g["surround"] == gm["surround_device_px"] == [v * head["device_pixel_ratio"] for v in g["inner"]]   # the whole window
     assert any(k.startswith("oddity-gamma:") for k in out["stored"])
     assert not [r for r in out["records"] if r["type"] == "warning" and r["code"].startswith("gamma_match")]
 

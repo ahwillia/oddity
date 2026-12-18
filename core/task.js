@@ -38,7 +38,7 @@
 "use strict";
 
 const Task = (() => {
-  const VERSION = "0.3.0";
+  const VERSION = "0.3.1";
   const hasDOM = typeof document !== "undefined" && typeof document.getElementById === "function";
   const $ = id => document.getElementById(id);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -620,7 +620,7 @@ const Task = (() => {
 
   // ---------- display check: gamma by brightness matching ----------
   // A fine pattern of alternating light and dark lines has a known physical average, whatever the display's
-  // gamma. The observer sets a plain patch to the same brightness, and the pixel value they choose gives one
+  // gamma. The pattern fills the window, and the observer sets a plain square in it to the same brightness, and the pixel value they choose gives one
   // point of the display's transfer curve: level = (value / 255)^gamma, with level the share of the way from
   // black to white. A black level above zero does not change this.
   const round3 = v => (v == null || !isFinite(v) ? null : Math.round(v * 1000) / 1000);
@@ -659,26 +659,31 @@ const Task = (() => {
     const old = storedGamma();
     if (old) return Promise.resolve(Object.assign(old, { reused: true, mode: C.gamma_match }));
     return new Promise(resolve => {
-      const levels = C.gamma_match_levels, settings = [], cv = $("gm-canvas"), slider = $("gm-slider");
-      const dpr = window.devicePixelRatio || 1, P = 4 * Math.round(70 * dpr);       // device pixels, a multiple of 4
+      const levels = C.gamma_match_levels, settings = [], cv = $("gm-canvas"), bg = $("gm-bg"), slider = $("gm-slider");
+      const dpr = window.devicePixelRatio || 1, P = 2 * Math.round(100 * dpr);      // the plain square, in device pixels
       cv.width = cv.height = P; cv.style.width = cv.style.height = `${P / dpr}px`;
-      const ctx = cv.getContext("2d"), img = ctx.createImageData(P, P);
+      const ctx = cv.getContext("2d"), tile = document.createElement("canvas");
+      tile.width = 1; tile.height = 2;
       let i = 0, low = 0, high = 255, first = 0, t0 = 0, exact = true;
-      const paint = () => {
-        const v = +slider.value, d = img.data;
-        for (let y = 0; y < P; y++) for (let x = 0; x < P; x++) {
-          const inner = x >= P / 4 && x < 3 * P / 4 && y >= P / 4 && y < 3 * P / 4, g = inner ? v : y % 2 === 0 ? high : low, p = 4 * (y * P + x);
-          d[p] = d[p + 1] = d[p + 2] = g; d[p + 3] = 255;
-        }
-        ctx.putImageData(img, 0, 0);
+      const paint = () => { const v = +slider.value; ctx.fillStyle = `rgb(${v},${v},${v})`; ctx.fillRect(0, 0, P, P); };
+      // The whole window is filled with the lines: rows of device pixels that alternate between `high` and `low`.
+      const surround = () => {
+        const W = Math.round(window.innerWidth * dpr), H = Math.round(window.innerHeight * dpr);
+        bg.width = W; bg.height = H; bg.style.width = `${W / dpr}px`; bg.style.height = `${H / dpr}px`;
+        const t = tile.getContext("2d"), d = t.createImageData(1, 2);
+        d.data.set([high, high, high, 255, low, low, low, 255]); t.putImageData(d, 0, 0);
+        const b = bg.getContext("2d");
+        b.imageSmoothingEnabled = false; b.fillStyle = b.createPattern(tile, "repeat"); b.fillRect(0, 0, W, H);
       };
-      // Each line must be exactly one row of device pixels: move the patch onto whole pixels and check its size.
+      // Each line must be exactly one row of device pixels: check the surround's size, and move the square onto
+      // whole pixels.
       const snap = () => {
         cv.style.transform = "";
         const r = cv.getBoundingClientRect(), fx = Math.round(r.left * dpr) / dpr - r.left, fy = Math.round(r.top * dpr) / dpr - r.top;
         cv.style.transform = `translate(${fx}px, ${fy}px)`;
-        const q = cv.getBoundingClientRect(), whole = v => Math.abs(v - Math.round(v)) < 0.02;
-        return whole(q.left * dpr) && whole(q.top * dpr) && Math.abs(q.width * dpr - P) < 0.02 && Math.abs(q.height * dpr - P) < 0.02;
+        const q = cv.getBoundingClientRect(), s = bg.getBoundingClientRect(), whole = v => Math.abs(v - Math.round(v)) < 0.02;
+        return whole(q.left * dpr) && whole(q.top * dpr) && Math.abs(q.width * dpr - P) < 0.02 && Math.abs(q.height * dpr - P) < 0.02
+          && whole(s.left * dpr) && whole(s.top * dpr) && Math.abs(s.width * dpr - bg.width) < 0.02 && Math.abs(s.height * dpr - bg.height) < 0.02;
       };
       const next = () => {
         const half = settings.filter(s => s.level === 0.5).map(s => s.value).sort((a, b) => a - b);
@@ -686,7 +691,7 @@ const Task = (() => {
         first = 30 + randint(196); slider.value = first; t0 = now();
         $("gamma").dataset.low = low; $("gamma").dataset.high = high; $("gamma").dataset.level = levels[i];
         $("gm-count").textContent = `${i + 1} of ${levels.length}`;
-        paint(); exact = snap() && exact;
+        surround(); paint(); exact = snap() && exact;
       };
       const done = () => {
         if (i >= levels.length) return;                       // a second click after the last setting
@@ -696,6 +701,7 @@ const Task = (() => {
         $("gm-ok").onclick = null; slider.oninput = null;
         const result = Object.assign({ mode: C.gamma_match, time: new Date().toISOString(), reused: false, settings,
                                        pixel_exact: exact, device_pixel_ratio: dpr, patch_device_px: P,
+                                       surround_device_px: [bg.width, bg.height],
                                        visual_viewport_scale: window.visualViewport ? window.visualViewport.scale : 1 },
                                      gammaSummary(settings));
         try { localStorage.setItem(gammaKey(), JSON.stringify(result)); } catch (e) { /* not kept for later sessions */ }
@@ -706,7 +712,7 @@ const Task = (() => {
         if (step) { e.preventDefault(); slider.value = +slider.value + step * (e.shiftKey ? 10 : 1); paint(); }
         else if (e.code === "Enter" || e.code === "NumpadEnter") { e.preventDefault(); done(); }
       };
-      const onResize = () => { exact = snap() && exact; };
+      const onResize = () => { surround(); exact = snap() && exact; };
       slider.oninput = paint; $("gm-ok").onclick = done;
       window.addEventListener("keydown", onKey, true); window.addEventListener("resize", onResize);
       show("gamma");
@@ -802,7 +808,9 @@ const Task = (() => {
   #arena { position: absolute; }
   #stim { position: absolute; inset: 0; }
   #stim canvas { position: absolute; display: block; image-rendering: pixelated; cursor: pointer; }
-  #gm-canvas { display: block; flex: none; margin: auto auto 20px; image-rendering: pixelated; }
+  #gm-bg { position: fixed; left: 0; top: 0; image-rendering: pixelated; }
+  #gm-canvas { position: relative; display: block; flex: none; margin: auto auto 60px; image-rendering: pixelated; }
+  #gm-panel { position: relative; margin: 0 auto auto; background: #f2f2f2; }
   #fix { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 32px monospace; line-height: 1;
          color: #111; user-select: none; pointer-events: none; z-index: 1; }
   #progress { position: absolute; bottom: 8px; right: 12px; font-size: 12px; opacity: 0.5; }
@@ -828,15 +836,15 @@ const Task = (() => {
     <p class="small" id="meta"></p>
   </div></div>
   <div id="gamma" class="screen">
+    <canvas id="gm-bg"></canvas>
     <canvas id="gm-canvas"></canvas>
-    <div class="panel" style="margin:0 auto auto">
+    <div class="panel" id="gm-panel">
       <h3 style="margin-top:0">Display check <span class="small" id="gm-count"></span></h3>
-      <p>The square above has a border of fine lines and a plain centre. Lean back or squint until the lines blur into
-         an even grey. Then make the centre <b>as bright as the border</b>, so that it seems to disappear: drag the
-         slider or press the up and down arrow keys (hold Shift for larger steps). Press Enter or the button when they
-         match.</p>
+      <p>Make the <b>square above as bright as the background around it</b>, so that it blends in and seems to
+         disappear: drag the slider or press the up and down arrow keys (hold Shift for larger steps). Press Enter or
+         the button when it matches.</p>
       <input id="gm-slider" type="range" min="1" max="254" step="1" style="width:100%; padding:0">
-      <button id="gm-ok">They match</button>
+      <button id="gm-ok">It matches</button>
     </div>
   </div>
   <div id="trial" class="screen"><div id="arena"><div id="stim"></div></div><div id="fix">+</div></div>

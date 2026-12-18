@@ -21,8 +21,8 @@ window.CORE_CONFIG = {
   background: 0.2,          // linear light of the background: a number (grey) or [r, g, b]
 
   // ---- display check: the display's gamma, measured by brightness matching ----
-  // Before the session the observer makes a plain patch as bright as a border of fine light and dark lines,
-  // whose physical average is known. false: no check. "log": the settings and the fitted gamma are saved in
+  // Before the session the observer makes a plain square as bright as its surround of fine light and dark
+  // lines, which fills the window and whose physical average is known. false: no check. "log": the settings and the fitted gamma are saved in
   // the session header and the images are unchanged. "apply": the images are also encoded with the fitted
   // gamma instead of `gamma` above, if the settings were consistent (otherwise `gamma` is kept, with a warning).
   gamma_match: false,

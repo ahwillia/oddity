@@ -17,9 +17,9 @@ In a new repository, create two files. `index.html`:
 <!doctype html>
 <meta charset="utf-8">
 <title>My experiment</title>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.0/core/config.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.0/core/placement.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.0/core/task.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.1/core/config.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.1/core/placement.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.1/core/task.js"></script>
 <script src="stimulus.js"></script>
 <script>Task.start(window.STIMULUS);</script>
 ```
@@ -30,7 +30,7 @@ colour discs in a plane of CIELAB, about 40 lines; an example, **not** a calibra
 Open `index.html` in Chrome: no server or installation is needed, only an internet connection to fetch the core.
 Hosting the repository with GitHub Pages gives a link to send to observers.
 
-`@v0.3.0` pins the core: the experiment keeps running the same code until you change that number, and every data
+`@v0.3.1` pins the core: the experiment keeps running the same code until you change that number, and every data
 file records the core version it was collected with. To work without a connection, download the three files and
 load them from your own folder instead.
 
@@ -138,9 +138,9 @@ whether that worked (`storage_ok`). Closing the tab during a session, or before 
 for confirmation.
 
 **Measuring the display's gamma.** With `gamma_match: "log"` in the set's `config` (or `?gamma_match=log` in
-the address), a session starts with a short display check. The observer sees a square with a border of fine
-light and dark lines, each one row of device pixels, and a plain centre, and makes the centre as bright as the
-border. The lines' physical average is known whatever the display's gamma, so the pixel value chosen gives one
+the address), a session starts with a short display check. The window fills with fine light and dark lines,
+each one row of device pixels, which on most screens blend into an even grey. The observer makes a plain square
+as bright as that surround. The lines' physical average is known whatever the display's gamma, so the pixel value chosen gives one
 point of the display's transfer curve: level = (value / 255)^gamma.
 
 - **Settings:** five by default (`gamma_match_levels`): three at half-way between black and white, then one
