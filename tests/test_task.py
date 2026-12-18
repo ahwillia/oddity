@@ -212,3 +212,15 @@ def test_grey_images_on_a_grey_background_use_the_same_values_as_colour():
     lum = np.linspace(0, 1, 256)
     grey = js(c, f"Array.from(Task.pixels({{ lum: {json.dumps(lum.tolist())} }}))")
     assert grey == js(c, f"Array.from(Task.pixels({{ rgb: {json.dumps(np.repeat(lum, 3).tolist())} }}))")
+
+
+def test_gamma_from_brightness_matches():
+    c = toy()
+    exact = lambda g, levels: [dict(level=l, value=255 * l ** (1 / g)) for l in levels]
+    r = js(c, f"Task.gammaSummary({json.dumps(exact(2.2, [0.5, 0.5, 0.25, 0.75]))})")
+    assert abs(r["gamma"] - 2.2) < 1e-3 and r["valid"] and r["spread"] < 1e-3 and r["gamma_by_level"] == {"0.5": 2.2, "0.25": 2.2, "0.75": 2.2}
+    # inconsistent settings, an implausible gamma and a setting at the end of the slider are all not valid
+    assert not js(c, "Task.gammaSummary([{level: 0.5, value: 186}, {level: 0.5, value: 120}])")["valid"]
+    assert not js(c, "Task.gammaSummary([{level: 0.5, value: 250}, {level: 0.5, value: 250}])")["valid"]
+    assert not js(c, "Task.gammaSummary([{level: 0.5, value: 186}, {level: 0.5, value: 254}])")["valid"]
+    assert js(c, "[Task.gammaLines(0.5, 180), Task.gammaLines(0.25, 180), Task.gammaLines(0.75, 180)]") == [[0, 255], [0, 180], [180, 255]]

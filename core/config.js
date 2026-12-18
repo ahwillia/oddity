@@ -20,6 +20,17 @@ window.CORE_CONFIG = {
   gamma: 2.2,
   background: 0.2,          // linear light of the background: a number (grey) or [r, g, b]
 
+  // ---- display check: the display's gamma, measured by brightness matching ----
+  // Before the session the observer makes a plain patch as bright as a border of fine light and dark lines,
+  // whose physical average is known. false: no check. "log": the settings and the fitted gamma are saved in
+  // the session header and the images are unchanged. "apply": the images are also encoded with the fitted
+  // gamma instead of `gamma` above, if the settings were consistent (otherwise `gamma` is kept, with a warning).
+  gamma_match: false,
+  // One setting per entry: the share of the way from black to white that the lines average to. 0.5 uses black
+  // and white lines; 0.25 and 0.75 use the median 0.5 setting as one of the two line values, so 0.5 comes first.
+  gamma_match_levels: [0.5, 0.5, 0.5, 0.25, 0.75],
+  gamma_match_reuse_hours: 12,   // a check made in this browser on this screen within this time is reused; 0: never
+
   // ---- session ----
   n_trials: 400,
   break_every: 100,

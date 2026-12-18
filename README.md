@@ -17,9 +17,9 @@ In a new repository, create two files. `index.html`:
 <!doctype html>
 <meta charset="utf-8">
 <title>My experiment</title>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.2.0/core/config.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.2.0/core/placement.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.2.0/core/task.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.0/core/config.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.0/core/placement.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.3.0/core/task.js"></script>
 <script src="stimulus.js"></script>
 <script>Task.start(window.STIMULUS);</script>
 ```
@@ -30,7 +30,7 @@ colour discs in a plane of CIELAB, about 40 lines; an example, **not** a calibra
 Open `index.html` in Chrome: no server or installation is needed, only an internet connection to fetch the core.
 Hosting the repository with GitHub Pages gives a link to send to observers.
 
-`@v0.2.0` pins the core: the experiment keeps running the same code until you change that number, and every data
+`@v0.3.0` pins the core: the experiment keeps running the same code until you change that number, and every data
 file records the core version it was collected with. To work without a connection, download the three files and
 load them from your own folder instead.
 
@@ -77,7 +77,8 @@ index.html?lightness=60&trials=200&subject=ab&session=2&lock=1
 ```
 
 Any of the set's option ids (here `lightness`) presets that menu; `trials`, `subject` and `session` fill those
-fields; `lock=1` hides the condition menus, for links sent to observers.
+fields; `lock=1` hides the condition menus, for links sent to observers. `gamma_match=log`, `apply` or `off`
+sets the display check described below.
 
 ## Running a session
 
@@ -136,6 +137,28 @@ Window events are also saved as `event` lines, and other problems (for example t
 whether that worked (`storage_ok`). Closing the tab during a session, or before the data are downloaded, asks
 for confirmation.
 
+**Measuring the display's gamma.** With `gamma_match: "log"` in the set's `config` (or `?gamma_match=log` in
+the address), a session starts with a short display check. The observer sees a square with a border of fine
+light and dark lines, each one row of device pixels, and a plain centre, and makes the centre as bright as the
+border. The lines' physical average is known whatever the display's gamma, so the pixel value chosen gives one
+point of the display's transfer curve: level = (value / 255)^gamma.
+
+- **Settings:** five by default (`gamma_match_levels`): three at half-way between black and white, then one
+  each at a quarter and three quarters, which use the half-way match as one of the two line values.
+- **Result:** saved in the header as `gamma_match`: every setting (line values, starting value, chosen value,
+  time), the fitted `gamma`, `gamma_by_level`, the `spread` between settings, whether the patch was drawn on
+  whole device pixels (`pixel_exact`), and `valid` (a gamma between 1.2 and 3.2, spread at most 0.25, no setting
+  at the end of the slider).
+- **`"log"` or `"apply"`:** `"log"` only records the result. `"apply"` also encodes the session's images with the
+  fitted gamma in place of the set's nominal `gamma`, if the result is valid; `nominal_gamma` and `applied` say
+  what happened. An invalid result adds a `gamma_match_inconsistent` warning and leaves the images as they were.
+- **Reuse:** a check made in the same browser on the same screen within `gamma_match_reuse_hours` (12) is
+  reused, marked `reused: true`; the start screen says so and has a button to repeat it.
+
+The check measures the whole path from pixel value to light as the stimuli use it, but only for grey, only at
+three levels, and only as well as the observer can match. It does not measure the display's maximum luminance,
+its colours or the room's lighting.
+
 **Checking a new stimulus set.** Add `?check=1` to the page address. For every combination of options the core
 makes images at the corners and centre of the box and reports wrong sizes, values outside 0 … 1, images that
 aren't repeatable, slow images, and anything to be saved that isn't plain data. It also lists the fingerprints,
@@ -160,7 +183,8 @@ summary and a `session_end` line.
 
 - **Header (`type: "session"`):** subject, session, `stimulus` (name, version, axes, size, info), `options`,
   `condition`, the full `config`, the background, the core version, the placement seed and start, `checks`
-  (the fingerprint and the start-screen warnings), `display`, and browser and screen details.
+  (the fingerprint and the start-screen warnings), `display`, `gamma_match` (if the display check is on), and
+  browser and screen details.
 - **Trial (`type: "trial"`):** `ref_xy`, `probe_xy`, `odd_position`, `response`, `correct`, `rt_ms` (from image
   onset), `shown_ms`, `response_input`, `practice`, `is_catch`, `placement`, `distance`, `truncated`, the
   reference's placement history (`ref_id`, `ref_trial`, `ref_start`, `ref_status_after`), `flags`, and the

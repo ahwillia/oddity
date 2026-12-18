@@ -38,7 +38,7 @@
 "use strict";
 
 const Task = (() => {
-  const VERSION = "0.2.0";
+  const VERSION = "0.3.0";
   const hasDOM = typeof document !== "undefined" && typeof document.getElementById === "function";
   const $ = id => document.getElementById(id);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -364,11 +364,21 @@ const Task = (() => {
   }
 
   // ---------- main loop ----------
-  async function run(subject, session) {
+  async function run(subject, session, gm = null) {
     storageKey = `oddity:${S.name}:${subject}:${session}:${Date.now()}`;
     records.length = 0; warned.clear(); storageOK = true; finished = false; downloaded = false; trialNow = null;
+    // The display check: in "apply" mode a consistent result replaces the nominal gamma for this session's images.
+    if (gm) {
+      gm.nominal_gamma = C.gamma; gm.applied = C.gamma_match === "apply" && gm.valid;
+      if (gm.applied) C.gamma = gm.gamma;
+    }
     records.push(headerRecord(subject, session));
+    if (gm) records[0].gamma_match = gm;
     for (const w of records[0].checks.warnings) warned.add(w.code);     // already in the header: not repeated below
+    if (gm && !gm.valid) warn("gamma_match_inconsistent", `The display check gave gamma ${gm.gamma} (spread ${gm.spread}), which is `
+      + "implausible or inconsistent between settings" + (C.gamma_match === "apply" ? `, so the nominal gamma ${C.gamma} was used.` : "."));
+    if (gm && !gm.pixel_exact) warn("gamma_match_not_pixel_exact", "The display check's lines were not drawn on whole device pixels "
+      + "(browser zoom or display scaling), so its result is unreliable.");
     records[0].placement = startPlacement(subject);
     running = true;
     save();
@@ -608,6 +618,102 @@ const Task = (() => {
              canvas_device_px: rects.map(r => [r.left, r.top, r.width].map(v => Math.round(v * dpr * 100) / 100)) };
   }
 
+  // ---------- display check: gamma by brightness matching ----------
+  // A fine pattern of alternating light and dark lines has a known physical average, whatever the display's
+  // gamma. The observer sets a plain patch to the same brightness, and the pixel value they choose gives one
+  // point of the display's transfer curve: level = (value / 255)^gamma, with level the share of the way from
+  // black to white. A black level above zero does not change this.
+  const round3 = v => (v == null || !isFinite(v) ? null : Math.round(v * 1000) / 1000);
+  // settings: [{ level, value }]. gamma: least squares on log level = gamma log(value / 255) over all settings.
+  // spread: SD of the single-setting gammas. valid: a plausible gamma, consistent settings, none at the limits.
+  function gammaSummary(settings) {
+    const ok = settings.filter(s => s.value > 1 && s.value < 254);
+    let sxy = 0, sxx = 0;
+    const single = ok.map(s => { const x = Math.log(s.value / 255), y = Math.log(s.level); sxy += x * y; sxx += x * x; return y / x; });
+    const gamma = sxx > 0 ? sxy / sxx : null, by = {};
+    ok.forEach((s, i) => (by[s.level] = by[s.level] || []).push(single[i]));
+    const mean = a => a.reduce((p, q) => p + q, 0) / a.length;
+    const spread = single.length > 1 ? Math.sqrt(mean(single.map(g => (g - mean(single)) ** 2)) * single.length / (single.length - 1)) : null;
+    const gamma_by_level = {};
+    for (const k of Object.keys(by)) gamma_by_level[k] = round3(mean(by[k]));
+    return { gamma: round3(gamma), gamma_by_level, spread: round3(spread), n_used: ok.length,
+             valid: gamma != null && ok.length === settings.length && gamma >= 1.2 && gamma <= 3.2 && (spread == null || spread <= 0.25) };
+  }
+  // The two line values of a setting at `level`, given the pixel value matched to 0.5 so far.
+  function gammaLines(level, half) {
+    if (level === 0.5) return [0, 255];
+    if (level === 0.25) return [0, half];
+    if (level === 0.75) return [half, 255];
+    throw new Error(`gamma_match_levels: ${level} is not 0.25, 0.5 or 0.75`);
+  }
+  const gammaKey = () => `oddity-gamma:${screen.width}x${screen.height}@${window.devicePixelRatio || 1}`;
+  function storedGamma() {
+    try {
+      const old = JSON.parse(localStorage.getItem(gammaKey()));
+      if (old && C.gamma_match_reuse_hours > 0 && Date.now() - Date.parse(old.time) < C.gamma_match_reuse_hours * 3.6e6) return old;
+    } catch (e) { /* no storage, or nothing stored */ }
+    return null;
+  }
+  // Run the check (or reuse a recent one) and return its result, which goes into the session header.
+  function gammaMatch() {
+    const old = storedGamma();
+    if (old) return Promise.resolve(Object.assign(old, { reused: true, mode: C.gamma_match }));
+    return new Promise(resolve => {
+      const levels = C.gamma_match_levels, settings = [], cv = $("gm-canvas"), slider = $("gm-slider");
+      const dpr = window.devicePixelRatio || 1, P = 4 * Math.round(70 * dpr);       // device pixels, a multiple of 4
+      cv.width = cv.height = P; cv.style.width = cv.style.height = `${P / dpr}px`;
+      const ctx = cv.getContext("2d"), img = ctx.createImageData(P, P);
+      let i = 0, low = 0, high = 255, first = 0, t0 = 0, exact = true;
+      const paint = () => {
+        const v = +slider.value, d = img.data;
+        for (let y = 0; y < P; y++) for (let x = 0; x < P; x++) {
+          const inner = x >= P / 4 && x < 3 * P / 4 && y >= P / 4 && y < 3 * P / 4, g = inner ? v : y % 2 === 0 ? high : low, p = 4 * (y * P + x);
+          d[p] = d[p + 1] = d[p + 2] = g; d[p + 3] = 255;
+        }
+        ctx.putImageData(img, 0, 0);
+      };
+      // Each line must be exactly one row of device pixels: move the patch onto whole pixels and check its size.
+      const snap = () => {
+        cv.style.transform = "";
+        const r = cv.getBoundingClientRect(), fx = Math.round(r.left * dpr) / dpr - r.left, fy = Math.round(r.top * dpr) / dpr - r.top;
+        cv.style.transform = `translate(${fx}px, ${fy}px)`;
+        const q = cv.getBoundingClientRect(), whole = v => Math.abs(v - Math.round(v)) < 0.02;
+        return whole(q.left * dpr) && whole(q.top * dpr) && Math.abs(q.width * dpr - P) < 0.02 && Math.abs(q.height * dpr - P) < 0.02;
+      };
+      const next = () => {
+        const half = settings.filter(s => s.level === 0.5).map(s => s.value).sort((a, b) => a - b);
+        [low, high] = gammaLines(levels[i], half.length ? half[Math.floor(half.length / 2)] : 186);
+        first = 30 + randint(196); slider.value = first; t0 = now();
+        $("gamma").dataset.low = low; $("gamma").dataset.high = high; $("gamma").dataset.level = levels[i];
+        $("gm-count").textContent = `${i + 1} of ${levels.length}`;
+        paint(); exact = snap() && exact;
+      };
+      const done = () => {
+        if (i >= levels.length) return;                       // a second click after the last setting
+        settings.push({ level: levels[i], low, high, start: first, value: +slider.value, ms: Math.round(now() - t0) });
+        if (++i < levels.length) return next();
+        window.removeEventListener("keydown", onKey, true); window.removeEventListener("resize", onResize);
+        $("gm-ok").onclick = null; slider.oninput = null;
+        const result = Object.assign({ mode: C.gamma_match, time: new Date().toISOString(), reused: false, settings,
+                                       pixel_exact: exact, device_pixel_ratio: dpr, patch_device_px: P,
+                                       visual_viewport_scale: window.visualViewport ? window.visualViewport.scale : 1 },
+                                     gammaSummary(settings));
+        try { localStorage.setItem(gammaKey(), JSON.stringify(result)); } catch (e) { /* not kept for later sessions */ }
+        resolve(result);
+      };
+      const onKey = e => {
+        const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.code];
+        if (step) { e.preventDefault(); slider.value = +slider.value + step * (e.shiftKey ? 10 : 1); paint(); }
+        else if (e.code === "Enter" || e.code === "NumpadEnter") { e.preventDefault(); done(); }
+      };
+      const onResize = () => { exact = snap() && exact; };
+      slider.oninput = paint; $("gm-ok").onclick = done;
+      window.addEventListener("keydown", onKey, true); window.addEventListener("resize", onResize);
+      show("gamma");
+      next();
+    });
+  }
+
   // ---------- start screen ----------
   function refreshStart() {
     $("title").textContent = S.title || S.name;
@@ -619,7 +725,11 @@ const Task = (() => {
     const checks = startChecks();
     $("meta").textContent = `${S.name} (${S.version}) · condition: ${condition()} · ${C.n_trials} trials · ${N}px images × `
       + `${C.display_scale} device px · view ${C.view_ms} ms · gamma ${C.gamma} · core ${VERSION} · fingerprint ${checks.fingerprint}`
-      + (checks.fingerprint_expected ? " (as expected)" : "") + extraMeta;
+      + (checks.fingerprint_expected ? " (as expected)" : "") + (C.gamma_match ? ` · display check: ${C.gamma_match}` : "") + extraMeta;
+    const kept = C.gamma_match ? storedGamma() : null;
+    $("gm-status").style.display = kept ? "" : "none";
+    if (kept) $("gm-text").textContent = `Display check made ${Math.round((Date.now() - Date.parse(kept.time)) / 6e4)} min ago `
+      + `(gamma ${kept.gamma}${kept.valid ? "" : ", not consistent"}) will be reused. `;
     // Warnings are listed where they can still be acted on; one that blocks keeps Start disabled.
     const box = $("warnings"), blocked = checks.warnings.some(w => w.blocks);
     box.innerHTML = "";
@@ -654,6 +764,7 @@ const Task = (() => {
     if (params.get("lock")) box.style.display = "none";      // a link for participants: the condition cannot be changed
     for (const b of document.querySelectorAll(".dl-jsonl")) b.onclick = downloadJSONL;
     for (const b of document.querySelectorAll(".dl-csv")) b.onclick = downloadCSV;
+    $("gm-redo").onclick = () => { try { localStorage.removeItem(gammaKey()); } catch (e) { /* nothing kept */ } refreshStart(); };
     ready = true; $("go").textContent = "Start";
     refreshStart();
     window.addEventListener("resize", () => { if ($("start").classList.contains("on")) refreshStart(); });
@@ -661,11 +772,11 @@ const Task = (() => {
     window.addEventListener("beforeunload", e => {
       if (C.confirm_close !== false && (running || (finished && !downloaded))) { e.preventDefault(); e.returnValue = ""; }
     });
-    $("go").onclick = () => {
+    $("go").onclick = async () => {
       const subject = $("subject").value.trim(), session = $("session").value.trim();
       if (!subject) { $("subject").focus(); return; }
       if (startChecks().warnings.some(w => w.blocks)) { refreshStart(); return; }
-      run(subject, session);
+      run(subject, session, C.gamma_match ? await gammaMatch() : null);
     };
   }
 
@@ -691,6 +802,7 @@ const Task = (() => {
   #arena { position: absolute; }
   #stim { position: absolute; inset: 0; }
   #stim canvas { position: absolute; display: block; image-rendering: pixelated; cursor: pointer; }
+  #gm-canvas { display: block; flex: none; margin: auto auto 20px; image-rendering: pixelated; }
   #fix { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 32px monospace; line-height: 1;
          color: #111; user-select: none; pointer-events: none; z-index: 1; }
   #progress { position: absolute; bottom: 8px; right: 12px; font-size: 12px; opacity: 0.5; }
@@ -711,9 +823,22 @@ const Task = (() => {
       <legend class="small">Condition (saved with the data)</legend>
     </fieldset>
     <div id="warnings" style="display:none"></div>
+    <p class="small" id="gm-status" style="display:none"><span id="gm-text"></span><button id="gm-redo" style="margin:0; padding:1px 8px">Repeat it</button></p>
     <button id="go" disabled>Loading…</button>
     <p class="small" id="meta"></p>
   </div></div>
+  <div id="gamma" class="screen">
+    <canvas id="gm-canvas"></canvas>
+    <div class="panel" style="margin:0 auto auto">
+      <h3 style="margin-top:0">Display check <span class="small" id="gm-count"></span></h3>
+      <p>The square above has a border of fine lines and a plain centre. Lean back or squint until the lines blur into
+         an even grey. Then make the centre <b>as bright as the border</b>, so that it seems to disappear: drag the
+         slider or press the up and down arrow keys (hold Shift for larger steps). Press Enter or the button when they
+         match.</p>
+      <input id="gm-slider" type="range" min="1" max="254" step="1" style="width:100%; padding:0">
+      <button id="gm-ok">They match</button>
+    </div>
+  </div>
   <div id="trial" class="screen"><div id="arena"><div id="stim"></div></div><div id="fix">+</div></div>
   <div id="pause" class="screen"><div class="panel">
     <h3 style="margin-top:0" id="pause-title">Break</h3>
@@ -731,6 +856,7 @@ const Task = (() => {
 
   // Task.start(stimulus[, { config, options }]): build the screens, load the set's files and show the start screen.
   // The page address can preset things: ?<option id>=<value>&trials=N&subject=...&session=...&lock=1&check=1
+  // and &gamma_match=log|apply|off
   async function start(stimulus, over = {}) {
     if (!document.body) await new Promise(r => document.addEventListener("DOMContentLoaded", r, { once: true }));
     mount();
@@ -742,6 +868,9 @@ const Task = (() => {
       const options = Object.assign({}, over.options), config = Object.assign({}, over.config);
       for (const o of stimulus.options || []) if (params.has(o.id)) options[o.id] = params.get(o.id);
       if (parseInt(params.get("trials"), 10) > 0) config.n_trials = parseInt(params.get("trials"), 10);
+      const gmParam = params.get("gamma_match");
+      if (gmParam === "log" || gmParam === "apply") config.gamma_match = gmParam;
+      if (gmParam === "off") config.gamma_match = false;
       const report = params.get("check") ? check(stimulus) : null;       // ?check=1: test the set first
       setup(stimulus, { options, config });
       if (!document.title) document.title = S.title || S.name;
@@ -822,7 +951,7 @@ const Task = (() => {
 
   return {
     VERSION, start, check, setup, condition, axes, startPlacement, planTrial, easyTrial, pixels, framesOf, encode, aperture, keyPosition,
-    toCSV, trialRecord, records, hasDOM, fingerprint, startChecks, measureFrames,
+    toCSV, trialRecord, records, hasDOM, fingerprint, startChecks, measureFrames, gammaSummary, gammaLines,
     get current() { return current; }, get config() { return C; }, get options() { return OPT; },
     get placement() { return IL; },
   };

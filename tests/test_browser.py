@@ -34,7 +34,7 @@ if (ROBOT === "nostorage") Storage.prototype.setItem = () => { throw new Error("
 window.onerror = m => { const p = document.createElement("pre"); p.id = "ERR"; p.textContent = m; document.body.appendChild(p); };
 window.addEventListener("unhandledrejection", e => window.onerror(String(e.reason && e.reason.message || e.reason)));
 Task.start(window.STIMULUS);
-const DID = []; let shown = null, started = false;
+const DID = [], GM = []; let shown = null, started = false;
 const on = id => document.getElementById(id).classList.contains("on");
 const KEY = { 1: "ArrowUp", 2: "ArrowLeft", 3: "ArrowRight" };
 const tick = setInterval(() => {
@@ -44,12 +44,21 @@ const tick = setInterval(() => {
     if (!go.disabled) { started = true; document.getElementById("subject").value = "robot"; go.click(); }
     return;
   }
+  if (on("gamma")) {                            // the display check, on a display whose gamma is 1.8
+    const g = document.getElementById("gamma").dataset, u = v => (v / 255) ** 1.8, s = document.getElementById("gm-slider");
+    s.value = Math.round(255 * ((u(+g.low) + u(+g.high)) / 2) ** (1 / 1.8)); s.dispatchEvent(new Event("input"));
+    const cv = document.getElementById("gm-canvas"), px = (x, y) => cv.getContext("2d").getImageData(x, y, 1, 1).data[0];
+    GM.push({ low: +g.low, high: +g.high, set: +s.value, rows: [px(0, 0), px(0, 1), px(3, 2), px(3, 3)], centre: px(cv.width / 2, cv.height / 2),
+              size: cv.width, css: cv.getBoundingClientRect().width });
+    document.getElementById("gm-ok").click();
+    return;
+  }
   const finished = Task.records.some(r => r.type === "session_end");
   if (on("pause") && !finished) { document.getElementById("resume").click(); return; }
   if (on("pause") && finished) {
     clearInterval(tick);
     const pre = document.createElement("pre"); pre.id = "RESULT";
-    pre.textContent = JSON.stringify({ did: DID, records: Task.records, stored: Object.keys(localStorage),
+    pre.textContent = JSON.stringify({ did: DID, gm: GM, records: Task.records, stored: Object.keys(localStorage),
                                        background: getComputedStyle(document.body).backgroundColor,
                                        end_text: document.getElementById("pause-text").textContent,
                                        radius: [...document.querySelectorAll("#stim canvas")].map(c => c.style.borderRadius) });
@@ -300,3 +309,29 @@ def test_start_screen_warns_when_the_images_do_not_fit(site):
                           "--virtual-time-budget=20000", "--dump-dom", f"{url}/example/index.html"],
                          capture_output=True, text=True, timeout=120).stdout
     assert "Warning: The images need" in out and '<button id="go">Start</button>' in out      # a warning does not block
+
+
+def test_display_check_measures_gamma(site):
+    """A scripted observer whose display has gamma 1.8 makes the five settings: the header holds them and the fit."""
+    out = session(site, "?trials=3&gamma_match=log")
+    check(out, 3)
+    head, gm = out["records"][0], out["records"][0]["gamma_match"]
+    assert gm["mode"] == "log" and not gm["reused"] and not gm["applied"] and gm["valid"] and gm["pixel_exact"]
+    assert [s["level"] for s in gm["settings"]] == [0.5, 0.5, 0.5, 0.25, 0.75] and abs(gm["gamma"] - 1.8) < 0.03
+    assert gm["spread"] < 0.05 and set(gm["gamma_by_level"]) == {"0.5", "0.25", "0.75"}
+    assert head["config"]["gamma"] == "srgb" and gm["nominal_gamma"] == "srgb"          # "log" leaves the images alone
+    half = gm["settings"][0]["value"]
+    assert [(s["low"], s["high"]) for s in gm["settings"]] == [(0, 255)] * 3 + [(0, half), (half, 255)]
+    for g, s in zip(out["gm"], gm["settings"]):                                         # the patch that was shown
+        assert g["rows"] == [s["high"], s["low"], s["high"], s["low"]] and g["centre"] == s["value"] == g["set"]
+        assert g["size"] % 4 == 0 and g["css"] * head["device_pixel_ratio"] == g["size"]
+    assert any(k.startswith("oddity-gamma:") for k in out["stored"])
+    assert not [r for r in out["records"] if r["type"] == "warning" and r["code"].startswith("gamma_match")]
+
+
+def test_display_check_can_set_the_gamma(site):
+    out = session(site, "?trials=3&gamma_match=apply")
+    check(out, 3)
+    head = out["records"][0]
+    assert head["gamma_match"]["applied"] and head["config"]["gamma"] == head["gamma_match"]["gamma"]
+    assert abs(head["config"]["gamma"] - 1.8) < 0.03 and head["gamma_match"]["nominal_gamma"] == "srgb"
