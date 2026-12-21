@@ -232,3 +232,26 @@ def test_screen_size_from_card_matches():
     assert r["css_px_per_mm"] == 5 and r["device_px_per_mm"] == 10 and r["spread_percent"] == 0 and r["valid"]
     assert not js(c, "Task.cardSummary([428, 450], 2)")["valid"]       # the two settings differ by 5%
     assert not js(c, "Task.cardSummary([150, 150], 1)")["valid"]       # 1.75 px per mm is not a plausible screen
+
+
+def test_dither_keeps_the_average_linear_light():
+    big = TOY.replace("size: 4", "size: 64")
+    for gamma in ('"srgb"', "2.2"):
+        c = context(stimulus_js=big, over=dict(config=dict(dither=True, gamma=json.loads(gamma))))
+        for rgb in ([0.5, 0.2504, 0.7011], [0.0004, 0.9999, 0.3333], [0, 1, 0.5]):
+            px = np.array(js(c, f"Array.from(Task.pixels({{ uniform: {json.dumps(rgb)} }}))")).reshape(-1, 4)
+            for ch, L in enumerate(rgb):
+                exact = js(c, f"Task.encodeExact({L})")
+                assert set(px[:, ch]) <= {int(np.floor(exact + 1e-9)), min(int(np.floor(exact + 1e-9)) + 1, 255)}
+                shown = np.mean([js(c, f"Task.decode({int(v)})") for v in set(px[:, ch])
+                                 for _ in range(int((px[:, ch] == v).sum()))])
+                step = js(c, f"Task.decode({min(int(exact) + 1, 255)})") - js(c, f"Task.decode({max(min(int(exact), 254), 0)})")
+                assert abs(shown - L) < 0.03 * step + 1e-12          # 4096 pixels: well under one 8-bit step
+        # the same image twice gives the same bytes, and a grey image stays grey
+        a = js(c, "Array.from(Task.pixels({ uniform: [0.3, 0.3, 0.3] }))")
+        assert a == js(c, "Array.from(Task.pixels({ uniform: [0.3, 0.3, 0.3] }))")
+        g = np.array(js(c, "Array.from(Task.pixels({ lum: new Float64Array(4096).fill(0.3001) }))")).reshape(-1, 4)
+        assert (g[:, 0] == g[:, 1]).all() and (g[:, 1] == g[:, 2]).all() and len(set(g[:, 0])) == 2
+    # off by default: plain rounding
+    c = context(stimulus_js=big)
+    assert set(js(c, "Array.from(Task.pixels({ uniform: [0.3, 0.3, 0.3] }))")) == {js(c, "Task.encode(0.3)"), 255}

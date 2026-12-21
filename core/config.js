@@ -19,6 +19,11 @@ window.CORE_CONFIG = {
   // linearized by a calibration table.
   gamma: 2.2,
   background: 0.2,          // linear light of the background: a number (grey) or [r, g, b]
+  // dither: true -> every image pixel is set to one of the two 8-bit values next to its exact value, in a fixed
+  // fine noise pattern whose local average is the exact linear light. Needed when thresholds are only a few
+  // 8-bit steps wide (colour discrimination); it adds pixel noise of one 8-bit step. The page background, which
+  // is a single colour, is still rounded to the nearest 8-bit value.
+  dither: false,
 
   // ---- display check: the display's gamma, measured by brightness matching ----
   // Before the session the observer makes a plain square as bright as its surround of fine light and dark

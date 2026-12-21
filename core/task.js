@@ -38,7 +38,7 @@
 "use strict";
 
 const Task = (() => {
-  const VERSION = "0.4.0";
+  const VERSION = "0.5.0";
   const hasDOM = typeof document !== "undefined" && typeof document.getElementById === "function";
   const $ = id => document.getElementById(id);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -78,6 +78,7 @@ const Task = (() => {
       OPT[o.id] = o.choices.find(c => String(c[0]) === String(v))[0];
     }
     N = S.size;
+    MASK = null;
     AP = C.aperture === "square" ? null : aperture(N, C.aperture_edge_px);
     IL = null;
     return { config: C, options: OPT };
@@ -156,10 +157,30 @@ const Task = (() => {
     return w;
   }
   // linear light (0 ... 1) -> 8-bit pixel value
-  function encode(L) {
+  const encode = L => Math.round(encodeExact(L));
+  // The same curve without rounding, and its inverse: linear light <-> pixel value (0 ... 255, not whole).
+  function encodeExact(L) {
     L = Math.min(Math.max(L, 0), 1);
-    if (C.gamma === "srgb") return Math.round(255 * (L <= 0.0031308 ? 12.92 * L : 1.055 * L ** (1 / 2.4) - 0.055));
-    return Math.round(255 * L ** (1 / C.gamma));
+    if (C.gamma === "srgb") return 255 * (L <= 0.0031308 ? 12.92 * L : 1.055 * L ** (1 / 2.4) - 0.055);
+    return 255 * L ** (1 / C.gamma);
+  }
+  function decode(v) {
+    v /= 255;
+    if (C.gamma === "srgb") return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    return v ** C.gamma;
+  }
+  // Dithering (config `dither`): a pixel between two 8-bit values takes the higher one where the mask value u is
+  // below the share of the way (in linear light) from the lower to the higher, so the average over many pixels
+  // is the exact linear light. The mask is fixed: one value per image pixel and channel, the same for every
+  // image, so that equal images stay equal pixel for pixel.
+  let MASK = null;
+  function mask() {
+    if (!MASK) { const r = fixedRng(60221023).rand; MASK = new Float64Array(3 * N * N); for (let i = 0; i < MASK.length; i++) MASK[i] = r(); }
+    return MASK;
+  }
+  function encodeDither(L, u) {
+    const lo = Math.min(Math.floor(encodeExact(L) + 1e-9), 254), a = decode(lo), b = decode(lo + 1);
+    return (Math.min(Math.max(L, 0), 1) - a) > u * (b - a) ? lo + 1 : lo;
   }
   function background() {
     const b = S.background ? S.background(OPT) : C.background;
@@ -185,11 +206,11 @@ const Task = (() => {
     return im.frames;
   }
   function pixels(im) {
-    const out = new Uint8ClampedArray(4 * N * N), bg = background();
+    const out = new Uint8ClampedArray(4 * N * N), bg = background(), U = C.dither ? mask() : null;
     kindOf(im);
     if (im.lum && bg[0] === bg[1] && bg[1] === bg[2]) {      // grey on grey: the three channels are equal
       for (let i = 0; i < N * N; i++) {
-        const v = encode(bg[0] + (AP ? AP[i] : 1) * (im.lum[i] - bg[0]));
+        const L = bg[0] + (AP ? AP[i] : 1) * (im.lum[i] - bg[0]), v = U ? encodeDither(L, U[3 * i]) : encode(L);
         out[4 * i] = out[4 * i + 1] = out[4 * i + 2] = v; out[4 * i + 3] = 255;
       }
       return out;
@@ -198,7 +219,8 @@ const Task = (() => {
       const w = AP ? AP[i] : 1;
       for (let c = 0; c < 3; c++) {
         const L = im.lum ? im.lum[i] : im.rgb ? im.rgb[3 * i + c] : im.uniform[c];
-        out[4 * i + c] = encode(bg[c] + w * (L - bg[c]));
+        const B = bg[c] + w * (L - bg[c]);
+        out[4 * i + c] = U ? encodeDither(B, U[3 * i + c]) : encode(B);
       }
       out[4 * i + 3] = 255;
     }
@@ -1049,7 +1071,7 @@ const Task = (() => {
   }
 
   return {
-    VERSION, start, check, setup, condition, axes, startPlacement, planTrial, easyTrial, pixels, framesOf, encode, aperture, keyPosition,
+    VERSION, start, check, setup, condition, axes, startPlacement, planTrial, easyTrial, pixels, framesOf, encode, encodeExact, decode, aperture, keyPosition,
     toCSV, trialRecord, records, hasDOM, fingerprint, startChecks, measureFrames, gammaSummary, gammaLines, cardSummary,
     get current() { return current; }, get config() { return C; }, get options() { return OPT; },
     get placement() { return IL; },

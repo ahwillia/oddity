@@ -17,9 +17,9 @@ In a new repository, create two files. `index.html`:
 <!doctype html>
 <meta charset="utf-8">
 <title>My experiment</title>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.4.0/core/config.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.4.0/core/placement.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.4.0/core/task.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.5.0/core/config.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.5.0/core/placement.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.5.0/core/task.js"></script>
 <script src="stimulus.js"></script>
 <script>Task.start(window.STIMULUS);</script>
 ```
@@ -30,7 +30,7 @@ colour discs in a plane of CIELAB, about 40 lines; an example, **not** a calibra
 Open `index.html` in Chrome: no server or installation is needed, only an internet connection to fetch the core.
 Hosting the repository with GitHub Pages gives a link to send to observers.
 
-`@v0.4.0` pins the core: the experiment keeps running the same code until you change that number, and every data
+`@v0.5.0` pins the core: the experiment keeps running the same code until you change that number, and every data
 file records the core version it was collected with. To work without a connection, download the three files and
 load them from your own folder instead.
 
@@ -136,6 +136,11 @@ Window events are also saved as `event` lines, and other problems (for example t
 **Not losing data.** The session is copied to the browser's storage after every trial, and the file records
 whether that worked (`storage_ok`). Closing the tab during a session, or before the data are downloaded, asks
 for confirmation.
+
+**Dithering.** With `dither: true` in the set's `config`, each image pixel takes one of the two 8-bit values next
+to its exact value, in a fixed fine noise pattern whose local average is the exact linear light. Use it when
+thresholds are only a few 8-bit steps wide, as in colour discrimination. It adds pixel noise of one 8-bit step,
+and equal images stay equal pixel for pixel. The page background is a single colour and is still rounded.
 
 **Measuring the display's gamma.** With `gamma_match: "log"` in the set's `config` (or `?gamma_match=log` in
 the address), a session starts with a short display check. The window fills with fine light and dark lines,
