@@ -38,7 +38,7 @@
 "use strict";
 
 const Task = (() => {
-  const VERSION = "0.6.0";
+  const VERSION = "0.6.1";
   const hasDOM = typeof document !== "undefined" && typeof document.getElementById === "function";
   const $ = id => document.getElementById(id);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -319,10 +319,6 @@ const Task = (() => {
     a.href = URL.createObjectURL(new Blob([text], { type }));
     a.download = name; document.body.appendChild(a); a.click(); a.remove();
   }
-  function downloadURL(name, url) {
-    const a = document.createElement("a");
-    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-  }
   function base() { const h = records[0]; return `${S.name}_${h.subject}_s${h.session}${C.debug ? "_debug" : ""}`; }
   function downloadJSONL() {
     download(`${base()}.jsonl`, records.map(r => JSON.stringify(r)).join("\n") + "\n", "application/x-ndjson");
@@ -331,17 +327,16 @@ const Task = (() => {
   function downloadCSV() { download(`${base()}.csv`, toCSV(records.filter(r => r.type === "trial")), "text/csv"); }
 
   // ---------- debug mode ----------
-  // A capture of the trial on the screen: for each canvas, the share of its pixels that differ from the values
+  // A capture of the trial on the screen. For each canvas: the share of its pixels that differ from the values
   // that were computed (0 = the canvas holds exactly what it should, so a wrong-looking image arose after the
-  // canvas: the browser's compositing, the display, or the eye). Saves a PNG of the three canvases as laid out
-  // and a JSON file with the trial's details and each canvas as a lossless PNG, and logs a "capture" event.
+  // canvas: the browser's compositing, the display, or the eye). Saves one PNG of the three canvases as laid
+  // out, device pixel for device pixel, and logs a "capture" event with the trial's points in the data.
   let nCaptures = 0;
   function capture(tr, label, canvases, at) {
     const dpr = window.devicePixelRatio || 1, sc = C.display_scale, n = ++nCaptures;
     const rects = canvases.map(cv => cv.getBoundingClientRect());
-    const per = canvases.map((cv, k) => {
+    const mism = canvases.map((cv, k) => {
       const want = tr.bytes[k][at[k] % tr.bytes[k].length];
-      let mismatch = null;
       try {
         const got = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
         let bad = 0;
@@ -349,11 +344,8 @@ const Task = (() => {
           const a = 4 * (y * cv.width + x), b = 4 * (Math.floor(y / sc) * N + Math.floor(x / sc));
           if (got[a] !== want[b] || got[a + 1] !== want[b + 1] || got[a + 2] !== want[b + 2]) bad++;
         }
-        mismatch = bad / (cv.width * cv.height);
-      } catch (e) { /* the canvas cannot be read */ }
-      return { position: k + 1, readback_mismatch: mismatch,
-               device_px: [rects[k].left, rects[k].top, rects[k].width, rects[k].height].map(v => Math.round(v * dpr * 100) / 100),
-               png: cv.toDataURL("image/png") };
+        return bad / (cv.width * cv.height);
+      } catch (e) { return null; }                    // the canvas cannot be read
     });
     // the three canvases as laid out, on the background colour
     const L = Math.min(...rects.map(r => r.left)), T = Math.min(...rects.map(r => r.top));
@@ -363,28 +355,34 @@ const Task = (() => {
     const ctx = all.getContext("2d");
     ctx.fillStyle = `rgb(${background().map(encode).join(",")})`; ctx.fillRect(0, 0, all.width, all.height);
     canvases.forEach((cv, k) => ctx.drawImage(cv, Math.round((rects[k].left - L) * dpr) + m, Math.round((rects[k].top - T) * dpr) + m));
-    const name = `${base()}_${label}_capture${n}`, mism = per.map(p => p.readback_mismatch);
+    const file = `${base()}_${label}_capture${n}.png`;
     records.push({ type: "event", event: "capture", trial: trialNow, capture: n, timestamp: new Date().toISOString(),
-                   readback_mismatch: mism, files: [`${name}.png`, `${name}.json`] });
+                   readback_mismatch: mism, file, ref_xy: tr.ref, probe_xy: tr.probe, odd_position: tr.odd,
+                   images: tr.images.map(im => (im.log === undefined ? null : im.log)),
+                   canvas_device_px: rects.map(r => [r.left, r.top, r.width].map(v => Math.round(v * dpr * 100) / 100)) });
     save();
-    const h = records[0];
-    const detail = { capture: n, timestamp: new Date().toISOString(), core_version: VERSION, stimulus: h.stimulus, condition: h.condition,
-      subject: h.subject, session: h.session, trial: trialNow, practice: tr.practice, is_catch: tr.isCatch,
-      ref_xy: tr.ref, probe_xy: tr.probe, odd_position: tr.odd, context: tr.context,
-      images: tr.images.map(im => (im.log === undefined ? null : im.log)),
-      background: background(), gamma: C.gamma, dither: C.dither, display_scale: sc, device_pixel_ratio: dpr,
-      window: [window.innerWidth, window.innerHeight], screen: [screen.width, screen.height], user_agent: navigator.userAgent,
-      canvases: per };
-    try { downloadURL(`${name}.png`, all.toDataURL("image/png")); download(`${name}.json`, JSON.stringify(detail, null, 1), "application/json"); }
-    catch (e) { /* the files could not be saved; the event is still in the data */ }
     const known = mism.filter(v => v != null), bad = known.filter(v => v > 0);
-    return known.length < mism.length ? "the canvases could not be read back"
-      : bad.length ? `the canvases DIFFER from the computed pixels (${(100 * Math.max(...bad)).toFixed(2)}% of pixels)`
-      : "the canvases hold exactly the computed pixels, so if an image looks wrong the cause is after the canvas (browser, display or eye): take a screenshot or a photo now";
+    const verdict = known.length < mism.length ? "The canvases could not be read back."
+      : bad.length ? `The canvases DIFFER from the computed pixels (${(100 * Math.max(...bad)).toFixed(2)}% of pixels).`
+      : "The canvases hold exactly the computed pixels, so if an image looks wrong the cause is after the canvas (browser, display or eye): also take a screenshot or a photo now.";
+    return { file, verdict, image: all };
   }
-  // During a debug trial: the C key or the Capture button. Returns the function that ends it.
+  // During a debug trial: the C key or the Capture button saves the image at once. The line at the bottom then
+  // names the file, gives the verdict, and links the image in case the browser did not save it.
   function debugTrial(tr, label, canvases, at, happened) {
-    const go = () => { happened.add("captured"); $("debug-status").textContent = `Captured ${label.replace(/(\d+)$/, " $1")}: ${capture(tr, label, canvases, at)}.`; };
+    const go = () => {
+      happened.add("captured");
+      const c = capture(tr, label, canvases, at), status = $("debug-status"), link = $("debug-link");
+      status.textContent = `Saved ${c.file}. ${c.verdict}`;
+      $("debug-bar").classList.add("flash"); setTimeout(() => $("debug-bar").classList.remove("flash"), 1200);
+      c.image.toBlob(blob => {
+        if (!blob) { status.textContent = `The image could not be made. ${c.verdict}`; return; }
+        const url = URL.createObjectURL(blob);
+        link.href = url; link.download = c.file; link.style.display = "";
+        const a = document.createElement("a");
+        a.href = url; a.download = c.file; document.body.appendChild(a); a.click(); a.remove();
+      }, "image/png");
+    };
     const onKey = e => { if (e.code === "KeyC" && !e.repeat) { e.preventDefault(); go(); } };
     window.addEventListener("keydown", onKey); $("debug-capture").onclick = go;
     return () => { window.removeEventListener("keydown", onKey); $("debug-capture").onclick = null; };
@@ -981,7 +979,10 @@ const Task = (() => {
   #fix { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 32px monospace; line-height: 1;
          color: #111; user-select: none; pointer-events: none; z-index: 1; }
   #progress { position: absolute; bottom: 8px; right: 12px; font-size: 12px; opacity: 0.5; }
-  #debug-bar { position: absolute; bottom: 8px; left: 12px; right: 140px; font-size: 12px; opacity: 0.75; }
+  #debug-bar { position: absolute; bottom: 8px; left: 12px; right: 140px; font-size: 13px; padding: 4px 8px; border-radius: 4px;
+               color: #111; background: rgba(255, 255, 255, 0.35); transition: background 0.3s; }
+  #debug-bar.flash { background: #ffe680; }
+  #debug-status { font-weight: 600; }
   #debug-bar button { font-size: 12px; padding: 1px 8px; }
   .small { font-size: 13px; opacity: 0.75; }
   #meta, #pause-text { white-space: pre-wrap; }
@@ -1038,7 +1039,8 @@ const Task = (() => {
   </div></div>
   <div id="progress"></div>
   <div id="debug-bar" style="display:none"><b>Debug mode.</b> The images stay until you answer.
-    If one looks wrong, press <b>C</b> or <button id="debug-capture">Capture</button> before answering. <span id="debug-status"></span></div>`;
+    If one looks wrong, press <b>C</b> or <button id="debug-capture">Capture</button> before answering.
+    <span id="debug-status"></span> <a id="debug-link" style="display:none" target="_blank">Open the image</a></div>`;
   function mount() {
     if ($("start")) return;
     const style = document.createElement("style"); style.textContent = CSS; document.head.appendChild(style);

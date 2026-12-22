@@ -17,9 +17,9 @@ In a new repository, create two files. `index.html`:
 <!doctype html>
 <meta charset="utf-8">
 <title>My experiment</title>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.0/core/config.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.0/core/placement.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.0/core/task.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.1/core/config.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.1/core/placement.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.1/core/task.js"></script>
 <script src="stimulus.js"></script>
 <script>Task.start(window.STIMULUS);</script>
 ```
@@ -30,7 +30,7 @@ colour discs in a plane of CIELAB, about 40 lines; an example, **not** a calibra
 Open `index.html` in Chrome: no server or installation is needed, only an internet connection to fetch the core.
 Hosting the repository with GitHub Pages gives a link to send to observers.
 
-`@v0.6.0` pins the core: the experiment keeps running the same code until you change that number, and every data
+`@v0.6.1` pins the core: the experiment keeps running the same code until you change that number, and every data
 file records the core version it was collected with. To work without a connection, download the three files and
 load them from your own folder instead.
 
@@ -86,16 +86,14 @@ and `card_match=log` or `off` set the display checks described below. `debug=1` 
 named `..._debug` and the header records `debug: true`.
 
 - The images stay on the screen until the answer.
-- Before answering, press **C** (or the Capture button at the bottom left). This saves two files:
-  a PNG of the three canvases as laid out, and a JSON file with the trial's points, the images' logged values and
-  each canvas as a lossless PNG.
+- Before answering, press **C** (or the Capture button at the bottom left). This saves a PNG of the three
+  canvases as laid out, device pixel for device pixel. The line at the bottom names the file and flashes, and
+  has a link to the image in case the browser did not save it.
 - The line at the bottom then says whether the canvases hold exactly the pixel values that were computed.
   If they do and an image still looks wrong, the cause lies after the canvas (the browser's compositing, the
   display, or the eye): take a screenshot and a photo of the screen as well, and compare them with the PNG.
-- The data file gets a `capture` event with the share of mismatching pixels per canvas, and the trial is flagged
-  `captured`.
-
-The browser may ask once for permission to download several files.
+- The data file gets a `capture` event with the trial's points, the images' logged values and the share of
+  mismatching pixels per canvas, and the trial is flagged `captured`.
 
 ## Running a session
 

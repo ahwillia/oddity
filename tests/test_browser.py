@@ -71,7 +71,7 @@ const tick = setInterval(() => {
     pre.textContent = JSON.stringify({ did: DID, gm: GM, cm: CM, records: Task.records, stored: Object.keys(localStorage),
                                        background: getComputedStyle(document.body).backgroundColor,
                                        end_text: document.getElementById("pause-text").textContent,
-                                       debug: [getComputedStyle(document.getElementById("debug-bar")).display, document.getElementById("debug-status").textContent],
+                                       debug: [getComputedStyle(document.getElementById("debug-bar")).display, document.getElementById("debug-status").textContent, document.getElementById("debug-link").download, (document.getElementById("debug-link").href || "").slice(0, 5)],
                                        radius: [...document.querySelectorAll("#stim canvas")].map(c => c.style.borderRadius) });
     document.body.appendChild(pre);
     return;
@@ -378,8 +378,10 @@ def test_debug_mode_keeps_the_images_and_captures(site):
     assert all(d["opacity"] == "1" for d in out["did"])                              # also for the late answers
     caps = [r for r in R if r["type"] == "event" and r["event"] == "capture"]
     assert len(caps) == 1 and caps[0]["trial"] == 2 and caps[0]["readback_mismatch"] == [0, 0, 0]
-    assert caps[0]["files"] == ["color-patches_robot_s1_debug_trial2_capture1.png", "color-patches_robot_s1_debug_trial2_capture1.json"]
+    assert caps[0]["file"] == "color-patches_robot_s1_debug_trial2_capture1.png" and len(caps[0]["images"]) == 3
+    assert caps[0]["ref_xy"] == trials[3]["ref_xy"] and caps[0]["probe_xy"] == trials[3]["probe_xy"]
     assert [("captured" in t["flags"]) for t in trials] == [False, False, False, True, False, False]
-    assert out["debug"][0] != "none" and "hold exactly the computed pixels" in out["debug"][1]
+    assert out["debug"][0] != "none" and "hold exactly the computed pixels" in out["debug"][1] and out["debug"][1].startswith("Saved color-patches_robot")
+    assert out["debug"][2] == caps[0]["file"] and out["debug"][3] == "blob:"              # the image was made and linked
     plain = session(site, "?trials=2")
     assert plain["debug"][0] == "none" and plain["records"][0]["config"]["debug"] is False
