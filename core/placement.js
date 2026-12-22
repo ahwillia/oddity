@@ -3,7 +3,7 @@
 // K references are active at once and shown in turn, so a reference comes back only K trials later. Each has its
 // own direction and its own weighted up/down staircase on the reference-probe distance (Kaernbach 1991): after a
 // correct answer the distance shrinks by a factor `down`, after an error it grows by down^-(p/(1-p)), which settles
-// at p = target_p correct (2/3). Before a reference's first error the steps are larger (`down_first`).
+// at p = target_p correct (0.85). Before a reference's first error the steps are larger (`down_first`).
 //
 // A reference retires once it has at least `min_correct` correct and `min_wrong` wrong answers (it has bracketed its
 // threshold), or after `max_trials`; a new reference takes its slot. New references start at the median final
@@ -81,7 +81,7 @@ const Placement = (() => {
   }
 
   const DEFAULTS = {
-    K: 50, alpha: 0.3, target_p: 2 / 3, down: 0.8, down_first: 0.6, min_correct: 2, min_wrong: 2, max_trials: 12,
+    K: 50, alpha: 0.3, target_p: 0.85, down: 0.9, down_first: 0.7, min_correct: 2, min_wrong: 2, max_trials: 16,
     neighbours: 5, min_retired_for_neighbours: 10, d_min: 0.005, d_max: 2.0,
   };
 

@@ -51,7 +51,7 @@ def test_probes_stay_in_box_and_flip_at_edges():
 
 
 def test_weighted_steps_and_retirement():
-    c = ctx_with(dict(K=1, alpha=0.2, down=0.8, down_first=0.6))
+    c = ctx_with(dict(K=1, alpha=0.2, down=0.8, down_first=0.6, target_p=2 / 3))
     t = js(c, "IL.next()"); rid = t["id"]
     seq = [True, False, True, True, False]     # 3 correct, 2 wrong -> retires on the 5th
     d = [t["requested"]]
@@ -98,5 +98,5 @@ def test_simulated_observer_converges_near_target():
     import simulate
     trials, summary = simulate.run(1500, opts=dict(alpha=0.1), rng=np.random.default_rng(3))
     c = np.mean([t["correct"] for t in trials])
-    assert 0.6 < c < 0.74
+    assert 0.70 < c < 0.85                                 # the descent to each first error keeps it under the 0.85 target
     assert summary["capped"] < 0.05 * summary["n_refs"]

@@ -4,7 +4,7 @@
     python tests/simulate.py --trials 6000 --out sim  # also writes sim/sim.jsonl in the task's trial format
 
 Reports where the trials land: the observer's true proportion correct on each placed trial (the informative range
-is roughly 0.45-0.85), how many trials each reference took, and how many references bracketed their threshold or
+is roughly 0.60-0.95), how many trials each reference took, and how many references bracketed their threshold or
 hit the trial cap. Catch and practice trials are not simulated.
 """
 from __future__ import annotations
@@ -47,10 +47,10 @@ def run(n_trials, obs=observers.VARYING, opts=None, seed="sim", rng=None):
 def report(trials, summary):
     p = np.array([t["p_true"] for t in trials])
     c = np.array([t["correct"] for t in trials])
-    print(f"{len(trials)} trials, {c.mean():.3f} correct (target 0.667)")
+    print(f"{len(trials)} trials, {c.mean():.3f} correct")
     print("true P(correct) of placed trials: "
-          f"< 0.45: {100 * (p < 0.45).mean():.0f}%,  0.45-0.85: {100 * ((p >= 0.45) & (p <= 0.85)).mean():.0f}%,  "
-          f"> 0.85: {100 * (p > 0.85).mean():.0f}%;  median {np.median(p):.2f}")
+          f"< 0.60: {100 * (p < 0.60).mean():.0f}%,  0.60-0.95: {100 * ((p >= 0.60) & (p <= 0.95)).mean():.0f}%,  "
+          f"> 0.95: {100 * (p > 0.95).mean():.0f}%;  median {np.median(p):.2f}")
     ids = {}
     for t in trials:
         ids.setdefault(t["id"], []).append(t)
@@ -63,11 +63,11 @@ def report(trials, summary):
         if sel:
             q = np.array([t["p_true"] for t in sel])
             print(f"  first trial of references started from {src}: {len(sel)}, true P(correct) median {np.median(q):.2f}, "
-                  f"in 0.45-0.85: {100 * ((q >= 0.45) & (q <= 0.85)).mean():.0f}%")
+                  f"in 0.60-0.95: {100 * ((q >= 0.60) & (q <= 0.95)).mean():.0f}%")
     # in thirds of the session
     for k, part in enumerate(np.array_split(p, 3)):
-        print(f"  part {k + 1}/3: in 0.45-0.85: {100 * ((part >= 0.45) & (part <= 0.85)).mean():.0f}%, "
-              f"> 0.85: {100 * (part > 0.85).mean():.0f}%")
+        print(f"  part {k + 1}/3: in 0.60-0.95: {100 * ((part >= 0.60) & (part <= 0.95)).mean():.0f}%, "
+              f"> 0.95: {100 * (part > 0.95).mean():.0f}%")
 
 
 def write_jsonl(trials, path, obs):

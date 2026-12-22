@@ -4,7 +4,7 @@ file is checked against what the observer did. Skipped when Chrome is not instal
 The scripted observer cycles through four kinds of answer: the correct image by arrow key before the images
 vanish, the correct image by click after they vanish, always the up arrow, and always a click on image 3.
 The page address can ask it to disturb the session: &robot=blur (the window loses focus during the third trial),
-&robot=nostorage (the browser refuses to store anything).
+&robot=nostorage (the browser refuses to store anything), &robot=capture (presses C during the fourth trial).
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ if (ROBOT === "nostorage") Storage.prototype.setItem = () => { throw new Error("
 window.onerror = m => { const p = document.createElement("pre"); p.id = "ERR"; p.textContent = m; document.body.appendChild(p); };
 window.addEventListener("unhandledrejection", e => window.onerror(String(e.reason && e.reason.message || e.reason)));
 Task.start(window.STIMULUS);
-const DID = [], GM = [], CM = []; let shown = null, started = false;
+const DID = [], GM = [], CM = []; let shown = null, started = false, captured = 0;
 const on = id => document.getElementById(id).classList.contains("on");
 const KEY = { 1: "ArrowUp", 2: "ArrowLeft", 3: "ArrowRight" };
 const tick = setInterval(() => {
@@ -71,6 +71,7 @@ const tick = setInterval(() => {
     pre.textContent = JSON.stringify({ did: DID, gm: GM, cm: CM, records: Task.records, stored: Object.keys(localStorage),
                                        background: getComputedStyle(document.body).backgroundColor,
                                        end_text: document.getElementById("pause-text").textContent,
+                                       debug: [getComputedStyle(document.getElementById("debug-bar")).display, document.getElementById("debug-status").textContent],
                                        radius: [...document.querySelectorAll("#stim canvas")].map(c => c.style.borderRadius) });
     document.body.appendChild(pre);
     return;
@@ -83,6 +84,7 @@ const tick = setInterval(() => {
       return;
     }
     const kind = DID.length % 4, late = kind === 1 || kind === 3, waited = performance.now() - shown;
+    if (ROBOT === "capture" && DID.length === 3 && waited > 100 && captured++ === 0) window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyC" }));
     if (waited < (late ? 1300 : 200)) return;
     const pos = kind < 2 ? Task.current.odd : kind === 2 ? 1 : 3, click = kind === 1 || kind === 3;
     const top = document.querySelector('#stim canvas[data-position="1"]');
@@ -364,3 +366,20 @@ def test_screen_size_check(site):
     assert head["gamma_match"]["valid"] and len(out["gm"]) >= 5
     assert any(k.startswith("oddity-card:") for k in out["stored"])
     assert not [r for r in out["records"] if r["type"] == "warning" and r["code"].startswith(("card_match", "gamma_match"))]
+
+
+def test_debug_mode_keeps_the_images_and_captures(site):
+    """?debug=1: the images stay until the answer, and C saves what the canvases hold and checks it."""
+    out = session(site, "?trials=4&debug=1&robot=capture")
+    R = out["records"]
+    head, trials = R[0], [r for r in R if r["type"] == "trial"]
+    assert head["config"]["debug"] is True and head["config"]["view_ms"] is None
+    assert len(trials) == 6 and all(t["shown_ms"] is None for t in trials)            # never hidden before the answer
+    assert all(d["opacity"] == "1" for d in out["did"])                              # also for the late answers
+    caps = [r for r in R if r["type"] == "event" and r["event"] == "capture"]
+    assert len(caps) == 1 and caps[0]["trial"] == 2 and caps[0]["readback_mismatch"] == [0, 0, 0]
+    assert caps[0]["files"] == ["color-patches_robot_s1_debug_trial2_capture1.png", "color-patches_robot_s1_debug_trial2_capture1.json"]
+    assert [("captured" in t["flags"]) for t in trials] == [False, False, False, True, False, False]
+    assert out["debug"][0] != "none" and "hold exactly the computed pixels" in out["debug"][1]
+    plain = session(site, "?trials=2")
+    assert plain["debug"][0] == "none" and plain["records"][0]["config"]["debug"] is False

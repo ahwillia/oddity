@@ -37,7 +37,7 @@ def test_settings_merge_core_set_and_overrides():
     c = toy(dict(config=dict(n_trials=7, interleaved=dict(K=9)), options=dict(mode="b")))
     C = js(c, "Task.config")
     assert C["n_trials"] == 7 and C["n_practice"] == 3 and C["view_ms"] == 1000         # override, set, core
-    assert C["interleaved"]["K"] == 9 and C["interleaved"]["alpha"] == 0.2 and C["interleaved"]["down"] == 0.8
+    assert C["interleaved"]["K"] == 9 and C["interleaved"]["alpha"] == 0.2 and C["interleaved"]["down"] == 0.9
     assert js(c, "Task.options") == dict(mode="b", level=2)
     assert js(c, "Task.condition()") == "mode=b | level=2"
     assert js(c, "window.CORE_CONFIG.n_trials") == 400                                    # the defaults are untouched

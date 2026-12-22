@@ -17,9 +17,9 @@ In a new repository, create two files. `index.html`:
 <!doctype html>
 <meta charset="utf-8">
 <title>My experiment</title>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.5.0/core/config.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.5.0/core/placement.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.5.0/core/task.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.0/core/config.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.0/core/placement.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.0/core/task.js"></script>
 <script src="stimulus.js"></script>
 <script>Task.start(window.STIMULUS);</script>
 ```
@@ -30,7 +30,7 @@ colour discs in a plane of CIELAB, about 40 lines; an example, **not** a calibra
 Open `index.html` in Chrome: no server or installation is needed, only an internet connection to fetch the core.
 Hosting the repository with GitHub Pages gives a link to send to observers.
 
-`@v0.5.0` pins the core: the experiment keeps running the same code until you change that number, and every data
+`@v0.6.0` pins the core: the experiment keeps running the same code until you change that number, and every data
 file records the core version it was collected with. To work without a connection, download the three files and
 load them from your own folder instead.
 
@@ -78,7 +78,24 @@ index.html?lightness=60&trials=200&subject=ab&session=2&lock=1
 
 Any of the set's option ids (here `lightness`) presets that menu; `trials`, `subject` and `session` fill those
 fields; `lock=1` hides the condition menus, for links sent to observers. `gamma_match=log`, `apply` or `off`
-and `card_match=log` or `off` set the display checks described below.
+and `card_match=log` or `off` set the display checks described below. `debug=1` starts debug mode.
+
+### Debug mode
+
+`index.html?debug=1` is for tracking down an image that looked wrong. It is not for collecting data: the files are
+named `..._debug` and the header records `debug: true`.
+
+- The images stay on the screen until the answer.
+- Before answering, press **C** (or the Capture button at the bottom left). This saves two files:
+  a PNG of the three canvases as laid out, and a JSON file with the trial's points, the images' logged values and
+  each canvas as a lossless PNG.
+- The line at the bottom then says whether the canvases hold exactly the pixel values that were computed.
+  If they do and an image still looks wrong, the cause lies after the canvas (the browser's compositing, the
+  display, or the eye): take a screenshot and a photo of the screen as well, and compare them with the PNG.
+- The data file gets a `capture` event with the share of mismatching pixels per canvas, and the trial is flagged
+  `captured`.
+
+The browser may ask once for permission to download several files.
 
 ## Running a session
 
@@ -189,7 +206,7 @@ ready to paste into the set. `Task.check(STIMULUS)` returns the same report to a
 
 [`core/placement.js`](core/placement.js), the same for every experiment. 50 reference points are active at once
 and shown in turn. Each has its own direction and its own staircase on the reference–probe distance, aiming at
-2/3 correct. A reference retires after at least 2 correct and 2 wrong answers, and the next point of a scrambled
+85% correct, where a trial says most about the threshold (the threshold itself is the 2/3 point). A reference retires after at least 2 correct and 2 wrong answers, and the next point of a scrambled
 Sobol sequence over (x, y, direction) replaces it. New references start at the distance where their nearest
 retired neighbours ended. The browser remembers each subject's position in the sequence per stimulus set and
 condition, so later sessions continue where the last one stopped. The first 10 trials are easy practice trials,
