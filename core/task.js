@@ -38,7 +38,7 @@
 "use strict";
 
 const Task = (() => {
-  const VERSION = "0.6.1";
+  const VERSION = "0.6.2";
   const hasDOM = typeof document !== "undefined" && typeof document.getElementById === "function";
   const $ = id => document.getElementById(id);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -70,7 +70,7 @@ const Task = (() => {
     S = stimulus;
     const layers = [window.CORE_CONFIG, S.config || {}, over.config || {}];
     C = Object.assign({}, ...layers);
-    if (C.debug) C.view_ms = null;                   // debug mode: the images stay until the answer
+    if (C.debug) { C.view_ms = null; C.blank_ms = 0; }   // debug mode: the images stay until the answer; no blank between trials
     C.interleaved = Object.assign({}, ...layers.map(l => l.interleaved || {}));
     OPT = {};
     for (const o of S.options || []) {
@@ -549,7 +549,7 @@ const Task = (() => {
       } catch (e) { /* no storage */ }
       const flags = [...happened];
       if (answer.shown_ms != null && answer.shown_ms > C.view_ms + 1.5 * (frame_ms || 17)) flags.push("long_display");
-      if (tr.synth_ms > C.blank_ms) flags.push("slow_images");
+      if (tr.synth_ms > C.blank_ms && !C.debug) flags.push("slow_images");
       if (mv && play.frames_skipped > 0) flags.push("skipped_frames");
       if (mv && frame_ms && i === 1) {
         const r = mv.frame_ms.find(v => v != null) / frame_ms;
@@ -1038,7 +1038,7 @@ const Task = (() => {
     <button class="dl-csv">Download CSV</button>
   </div></div>
   <div id="progress"></div>
-  <div id="debug-bar" style="display:none"><b>Debug mode.</b> The images stay until you answer.
+  <div id="debug-bar" style="display:none"><b>Debug mode.</b> The images stay until you answer, with no pause between trials.
     If one looks wrong, press <b>C</b> or <button id="debug-capture">Capture</button> before answering.
     <span id="debug-status"></span> <a id="debug-link" style="display:none" target="_blank">Open the image</a></div>`;
   function mount() {

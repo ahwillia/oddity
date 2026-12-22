@@ -51,7 +51,8 @@ window.CORE_CONFIG = {
   practice_distance: 1.2,   // reference-probe distance of practice trials (box units; the box is [-1, 1]^2)
   catch_rate: 0.05,         // share of main trials that are very easy, to check attention; not used by placement
   catch_distance: 1.2,
-  // Debug mode (or ?debug=1 in the address): the images stay up until the answer (view_ms is ignored), and the
+  // Debug mode (or ?debug=1 in the address): the images stay up until the answer (view_ms is ignored), there is
+  // no blank between trials (blank_ms is ignored), and the
   // C key or the Capture button saves a PNG of what the three canvases hold, and reports
   // whether the canvases hold the pixel values that were computed. For finding display problems, not for data.
   debug: false,

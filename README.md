@@ -17,9 +17,9 @@ In a new repository, create two files. `index.html`:
 <!doctype html>
 <meta charset="utf-8">
 <title>My experiment</title>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.1/core/config.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.1/core/placement.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.1/core/task.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.2/core/config.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.2/core/placement.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.2/core/task.js"></script>
 <script src="stimulus.js"></script>
 <script>Task.start(window.STIMULUS);</script>
 ```
@@ -30,7 +30,7 @@ colour discs in a plane of CIELAB, about 40 lines; an example, **not** a calibra
 Open `index.html` in Chrome: no server or installation is needed, only an internet connection to fetch the core.
 Hosting the repository with GitHub Pages gives a link to send to observers.
 
-`@v0.6.1` pins the core: the experiment keeps running the same code until you change that number, and every data
+`@v0.6.2` pins the core: the experiment keeps running the same code until you change that number, and every data
 file records the core version it was collected with. To work without a connection, download the three files and
 load them from your own folder instead.
 
@@ -85,7 +85,7 @@ and `card_match=log` or `off` set the display checks described below. `debug=1` 
 `index.html?debug=1` is for tracking down an image that looked wrong. It is not for collecting data: the files are
 named `..._debug` and the header records `debug: true`.
 
-- The images stay on the screen until the answer.
+- The images stay on the screen until the answer, and the blank between trials is skipped.
 - Before answering, press **C** (or the Capture button at the bottom left). This saves a PNG of the three
   canvases as laid out, device pixel for device pixel. The line at the bottom names the file and flashes, and
   has a link to the image in case the browser did not save it.

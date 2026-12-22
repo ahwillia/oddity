@@ -373,7 +373,8 @@ def test_debug_mode_keeps_the_images_and_captures(site):
     out = session(site, "?trials=4&debug=1&robot=capture")
     R = out["records"]
     head, trials = R[0], [r for r in R if r["type"] == "trial"]
-    assert head["config"]["debug"] is True and head["config"]["view_ms"] is None
+    assert head["config"]["debug"] is True and head["config"]["view_ms"] is None and head["config"]["blank_ms"] == 0
+    assert not any("slow_images" in t["flags"] for t in trials)
     assert len(trials) == 6 and all(t["shown_ms"] is None for t in trials)            # never hidden before the answer
     assert all(d["opacity"] == "1" for d in out["did"])                              # also for the late answers
     caps = [r for r in R if r["type"] == "event" and r["event"] == "capture"]
