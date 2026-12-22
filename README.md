@@ -17,9 +17,9 @@ In a new repository, create two files. `index.html`:
 <!doctype html>
 <meta charset="utf-8">
 <title>My experiment</title>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.2/core/config.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.2/core/placement.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.2/core/task.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.3/core/config.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.3/core/placement.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/ahwillia/oddity@v0.6.3/core/task.js"></script>
 <script src="stimulus.js"></script>
 <script>Task.start(window.STIMULUS);</script>
 ```
@@ -30,7 +30,7 @@ colour discs in a plane of CIELAB, about 40 lines; an example, **not** a calibra
 Open `index.html` in Chrome: no server or installation is needed, only an internet connection to fetch the core.
 Hosting the repository with GitHub Pages gives a link to send to observers.
 
-`@v0.6.2` pins the core: the experiment keeps running the same code until you change that number, and every data
+`@v0.6.3` pins the core: the experiment keeps running the same code until you change that number, and every data
 file records the core version it was collected with. To work without a connection, download the three files and
 load them from your own folder instead.
 
@@ -128,6 +128,8 @@ config only warns.) Pool sessions only if their fingerprints agree.
 
 - `pixel_exact`: every image sits on whole device pixels at its true size. Positions are rounded to device
   pixels, so this should hold at any window size, zoom or display scaling.
+- `canvas_mismatch` (a trial flag and a warning): every trial, the three canvases are read back and compared with
+  the images that were drawn; a canvas that is still wrong after a second attempt flags the trial.
 - `readback`: the canvas holds exactly the pixel values that were computed. It fails if a privacy setting or an
   extension alters canvas data.
 - `frame_ms`: the time between display frames (16.7 ms at 60 Hz), or null if the browser doesn't report frames.

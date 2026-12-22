@@ -4,7 +4,7 @@ file is checked against what the observer did. Skipped when Chrome is not instal
 The scripted observer cycles through four kinds of answer: the correct image by arrow key before the images
 vanish, the correct image by click after they vanish, always the up arrow, and always a click on image 3.
 The page address can ask it to disturb the session: &robot=blur (the window loses focus during the third trial),
-&robot=nostorage (the browser refuses to store anything), &robot=capture (presses C during the fourth trial).
+&robot=nostorage (the browser refuses to store anything), &robot=corrupt (the browser spoils the images), &robot=capture (presses C during the fourth trial).
 """
 from __future__ import annotations
 
@@ -29,7 +29,14 @@ pytestmark = pytest.mark.skipif(CHROME is None, reason="Chrome is not installed"
 DRIVER = """
 <script>window.CORE_CONFIG.n_practice = 2; window.CORE_CONFIG.break_every = 5;
 const ROBOT = new URLSearchParams(location.search).get("robot");
-if (ROBOT === "nostorage") Storage.prototype.setItem = () => { throw new Error("storage is full"); };</script>
+if (ROBOT === "nostorage") Storage.prototype.setItem = () => { throw new Error("storage is full"); };
+if (ROBOT === "corrupt") {                      // a browser that spoils the top strip of every image it is given
+  const put = CanvasRenderingContext2D.prototype.putImageData;
+  CanvasRenderingContext2D.prototype.putImageData = function (id, x, y) {
+    if (this.canvas.dataset.position) for (let i = 0; i < 4 * id.width * 8; i += 4) id.data[i] = 255 - id.data[i];
+    return put.call(this, id, x, y);
+  };
+}</script>
 <script>
 window.onerror = m => { const p = document.createElement("pre"); p.id = "ERR"; p.textContent = m; document.body.appendChild(p); };
 window.addEventListener("unhandledrejection", e => window.onerror(String(e.reason && e.reason.message || e.reason)));
@@ -386,3 +393,15 @@ def test_debug_mode_keeps_the_images_and_captures(site):
     assert out["debug"][2] == caps[0]["file"] and out["debug"][3] == "blob:"              # the image was made and linked
     plain = session(site, "?trials=2")
     assert plain["debug"][0] == "none" and plain["records"][0]["config"]["debug"] is False
+
+
+def test_a_spoiled_canvas_flags_the_trial(site):
+    """Every trial's canvases are compared with the images that were drawn; a browser that alters them is caught."""
+    out = session(site, "?trials=3&robot=corrupt")
+    R = out["records"]
+    trials = [r for r in R if r["type"] == "trial"]
+    assert all("canvas_mismatch" in t["flags"] for t in trials)
+    assert len([r for r in R if r["type"] == "warning" and r["code"] == "canvas_mismatch"]) == 1
+    assert R[0]["display"]["readback"] is False
+    clean = session(site, "?trials=3")
+    assert not any("canvas_mismatch" in t["flags"] for t in clean["records"] if t["type"] == "trial")

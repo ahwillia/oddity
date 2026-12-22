@@ -38,7 +38,7 @@
 "use strict";
 
 const Task = (() => {
-  const VERSION = "0.6.2";
+  const VERSION = "0.6.3";
   const hasDOM = typeof document !== "undefined" && typeof document.getElementById === "function";
   const $ = id => document.getElementById(id);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -266,15 +266,39 @@ const Task = (() => {
     placeArena();
     return canvases;
   }
-  let scratch = null;
+  // Draws an image on a canvas: every image pixel becomes a display_scale x display_scale block, written straight
+  // into the canvas with putImageData. (Drawing through a second, small canvas and scaling it with drawImage
+  // gave images mixed with stale strips of earlier ones in Safari.) The context is asked to keep the canvas in
+  // main memory (willReadFrequently), so that no graphics-card copy can fall out of step with it.
+  const context = cv => cv.getContext("2d", { willReadFrequently: true });
+  const buffers = new WeakMap();                     // one ImageData per canvas, reused (movies draw every frame)
   function draw(cv, im) {                            // im: an image, or its pixels() bytes
-    if (!scratch) { scratch = document.createElement("canvas"); scratch.width = scratch.height = N; }
-    const sctx = scratch.getContext("2d"), id = sctx.createImageData(N, N);
-    id.data.set(im instanceof Uint8ClampedArray ? im : pixels(im));
-    sctx.putImageData(id, 0, 0);
-    const ctx = cv.getContext("2d");
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(scratch, 0, 0, cv.width, cv.height);
+    const px = im instanceof Uint8ClampedArray ? im : pixels(im), W = cv.width, sc = Math.round(W / N);
+    const ctx = context(cv);
+    if (!buffers.has(cv) || buffers.get(cv).width !== W) buffers.set(cv, ctx.createImageData(W, cv.height));
+    const id = buffers.get(cv), out = id.data;
+    if (sc === 1) out.set(px);
+    else for (let y = 0; y < N; y++) {
+      const row = 4 * W * sc * y;                    // first byte of the first display row of image row y
+      for (let x = 0; x < N; x++) {
+        const a = 4 * (y * N + x), r = px[a], g = px[a + 1], b = px[a + 2], al = px[a + 3];
+        for (let k = 0, o = row + 4 * sc * x; k < sc; k++, o += 4) { out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = al; }
+      }
+      for (let k = 1; k < sc; k++) out.copyWithin(row + 4 * W * k, row, row + 4 * W);
+    }
+    ctx.putImageData(id, 0, 0);
+  }
+  // The share of a canvas's pixels that differ from the bytes that were drawn on it (null: it cannot be read).
+  function mismatch(cv, want) {
+    try {
+      const sc = Math.round(cv.width / N), got = context(cv).getImageData(0, 0, cv.width, cv.height).data;
+      let bad = 0;
+      for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) {
+        const a = 4 * (y * cv.width + x), b = 4 * (Math.floor(y / sc) * N + Math.floor(x / sc));
+        if (got[a] !== want[b] || got[a + 1] !== want[b + 1] || got[a + 2] !== want[b + 2]) bad++;
+      }
+      return bad / (cv.width * cv.height);
+    } catch (e) { return null; }
   }
 
   // ---------- data ----------
@@ -333,26 +357,15 @@ const Task = (() => {
   // out, device pixel for device pixel, and logs a "capture" event with the trial's points in the data.
   let nCaptures = 0;
   function capture(tr, label, canvases, at) {
-    const dpr = window.devicePixelRatio || 1, sc = C.display_scale, n = ++nCaptures;
+    const dpr = window.devicePixelRatio || 1, n = ++nCaptures;
     const rects = canvases.map(cv => cv.getBoundingClientRect());
-    const mism = canvases.map((cv, k) => {
-      const want = tr.bytes[k][at[k] % tr.bytes[k].length];
-      try {
-        const got = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
-        let bad = 0;
-        for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) {
-          const a = 4 * (y * cv.width + x), b = 4 * (Math.floor(y / sc) * N + Math.floor(x / sc));
-          if (got[a] !== want[b] || got[a + 1] !== want[b + 1] || got[a + 2] !== want[b + 2]) bad++;
-        }
-        return bad / (cv.width * cv.height);
-      } catch (e) { return null; }                    // the canvas cannot be read
-    });
+    const mism = canvases.map((cv, k) => mismatch(cv, tr.bytes[k][at[k] % tr.bytes[k].length]));
     // the three canvases as laid out, on the background colour
     const L = Math.min(...rects.map(r => r.left)), T = Math.min(...rects.map(r => r.top));
     const R = Math.max(...rects.map(r => r.right)), B = Math.max(...rects.map(r => r.bottom)), m = 16;
     const all = document.createElement("canvas");
     all.width = Math.round((R - L) * dpr) + 2 * m; all.height = Math.round((B - T) * dpr) + 2 * m;
-    const ctx = all.getContext("2d");
+    const ctx = all.getContext("2d", { willReadFrequently: true });
     ctx.fillStyle = `rgb(${background().map(encode).join(",")})`; ctx.fillRect(0, 0, all.width, all.height);
     canvases.forEach((cv, k) => ctx.drawImage(cv, Math.round((rects[k].left - L) * dpr) + m, Math.round((rects[k].top - T) * dpr) + m));
     const file = `${base()}_${label}_capture${n}.png`;
@@ -501,7 +514,19 @@ const Task = (() => {
       $("progress").textContent = tr.practice ? `practice ${t} / ${nPrac}` : `${t} / ${C.n_trials}`;
       happened.clear();
       if (!fits().ok) happened.add("does_not_fit");
-      tr.bytes.forEach((b, k) => draw(canvases[k], b[0]));
+      // Every trial: do the canvases hold what was computed? If not, draw once more; a canvas that is still
+      // wrong flags the trial (canvas_mismatch) and warns once.
+      let wrong = 0;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        tr.bytes.forEach((b, k) => draw(canvases[k], b[0]));
+        wrong = Math.max(...tr.bytes.map((b, k) => mismatch(canvases[k], b[0]) || 0));
+        if (!wrong) break;
+      }
+      if (wrong) {
+        happened.add("canvas_mismatch");
+        warn("canvas_mismatch", `On trial ${trialNow} a canvas did not hold the image that was drawn on it `
+          + `(${(100 * wrong).toFixed(2)}% of pixels differ). The browser is altering or corrupting canvas images.`);
+      }
       if (i === 1) {                                 // once per session: is the display showing what was computed?
         Object.assign(records[0].display, displayCheck(canvases, framesOf(tr.images[0])[0]));
         const d = records[0].display;
@@ -695,16 +720,7 @@ const Task = (() => {
     const rects = canvases.map(cv => cv.getBoundingClientRect());
     const pixel_exact = rects.every((r, k) => whole(r.left * dpr) && whole(r.top * dpr)
       && Math.abs(r.width * dpr - canvases[k].width) < 0.02 && Math.abs(r.height * dpr - canvases[k].height) < 0.02);
-    let readback = null, readback_mismatch = null;
-    try {
-      const cv = canvases[0], sc = C.display_scale, want = pixels(im), got = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
-      let bad = 0;
-      for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) {
-        const a = 4 * (y * cv.width + x), b = 4 * (Math.floor(y / sc) * N + Math.floor(x / sc));
-        if (got[a] !== want[b] || got[a + 1] !== want[b + 1] || got[a + 2] !== want[b + 2]) bad++;
-      }
-      readback_mismatch = bad / (cv.width * cv.height); readback = bad === 0;
-    } catch (e) { /* the canvas cannot be read */ }
+    const readback_mismatch = mismatch(canvases[0], pixels(im)), readback = readback_mismatch == null ? null : readback_mismatch === 0;
     return { pixel_exact, readback, readback_mismatch, device_pixel_ratio: dpr,
              canvas_device_px: rects.map(r => [r.left, r.top, r.width].map(v => Math.round(v * dpr * 100) / 100)) };
   }
